@@ -152,7 +152,7 @@ public static class UnilateralExit
     /// A fee-bump child's virtual size, estimated as the reference SDK does: overhead, one P2WPKH
     /// input per funding output, the anchor's input and one P2WPKH output.
     /// </summary>
-    internal static long ChildVirtualSize(int fundingInputs) => (long)Math.Ceiling(10.5 + (fundingInputs * 68) + 41 + 31);
+    internal static long ChildVirtualSize(int fundingInputs) => (long)Math.Ceiling(10.5 + (fundingInputs * 68.0) + 41 + 31);
 
     /// <summary>The chain from the tree's root down to <paramref name="leaf"/>, stopping above the first node no longer in an exit status.</summary>
     private static List<TreeNode> Chain(TreeNode leaf, Dictionary<string, TreeNode> nodes)

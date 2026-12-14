@@ -187,7 +187,7 @@ public static class SparkInvoiceService
     internal static string Encode(SparkInvoiceFields fields, byte[] receiver, byte[]? signature, SparkNetwork network)
     {
         using var payload = new MemoryStream();
-        var output = new CodedOutputStream(payload);
+        using var output = new CodedOutputStream(payload, leaveOpen: true);
         output.WriteTag(Proto.SparkAddress.IdentityPublicKeyFieldNumber, WireFormat.WireType.LengthDelimited);
         output.WriteBytes(ByteString.CopyFrom(receiver));
         output.WriteTag(Proto.SparkAddress.SparkInvoiceFieldsFieldNumber, WireFormat.WireType.LengthDelimited);
@@ -206,7 +206,7 @@ public static class SparkInvoiceService
     private static byte[] CanonicalFields(SparkInvoiceFields fields)
     {
         using var buffer = new MemoryStream();
-        var output = new CodedOutputStream(buffer);
+        using var output = new CodedOutputStream(buffer, leaveOpen: true);
         if (fields.Version != 0)
         {
             output.WriteTag(SparkInvoiceFields.VersionFieldNumber, WireFormat.WireType.Varint);

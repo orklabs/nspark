@@ -238,7 +238,7 @@ public static class TokenHistoryService
 
         var (kind, issuer) = transaction.TokenInputsCase switch
         {
-            TokenTransaction.TokenInputsOneofCase.TransferInput => (TokenTransactionKind.Transfer, (ByteString?)null),
+            TokenTransaction.TokenInputsOneofCase.TransferInput => (TokenTransactionKind.Transfer, null),
             TokenTransaction.TokenInputsOneofCase.MintInput => (TokenTransactionKind.Mint, transaction.MintInput.IssuerPublicKey),
             TokenTransaction.TokenInputsOneofCase.CreateInput => (TokenTransactionKind.Create, transaction.CreateInput.IssuerPublicKey),
             _ => throw new SparkUntrustedResponseException(Operation, $"Token transaction {hash} has no inputs."),
