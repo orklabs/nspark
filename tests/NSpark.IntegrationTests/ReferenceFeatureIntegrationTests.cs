@@ -804,6 +804,56 @@ public class ReferenceFeatureIntegrationTests
         }
     }
 
+    /// <summary>
+    /// Claims a deposit to a test wallet's static deposit address under the SSP's instant plan
+    /// that waits the fewest confirmations: before the deposit confirms, when the SSP offers it.
+    /// Opt-in (<c>NSPARK_TEST_INSTANT_DEPOSIT=A|B</c>): it needs an on-chain deposit to that
+    /// address first, and the SSP charges a fee.
+    /// </summary>
+    [Test, Explicit("Opt-in: NSPARK_TEST_INSTANT_DEPOSIT=A|B; needs an on-chain deposit, and the SSP charges a fee")]
+    [CancelAfter(900_000)]
+    public async Task A_deposit_to_the_static_address_is_claimed_under_the_SSPs_instant_plan(CancellationToken ct)
+    {
+        var which = TestSecrets.TryGet("NSPARK_TEST_INSTANT_DEPOSIT");
+        if (which is not ("A" or "B"))
+        {
+            Assert.Inconclusive("Set NSPARK_TEST_INSTANT_DEPOSIT=A or B to claim a deposit to that wallet's static deposit address.");
+            return;
+        }
+
+        var wallet = await _client.CreateWalletAsync(which == "A" ? TestSecrets.MnemonicA : TestSecrets.MnemonicB);
+        var address = (await wallet.GetStaticDepositAddressAsync(ct)).Address;
+        var utxo = (await wallet.GetStaticDepositUtxosAsync(excludeClaimed: true, includePending: true, ct: ct)).Utxos.FirstOrDefault();
+        if (utxo is null)
+        {
+            Assert.Inconclusive($"Send a deposit to {address} first.");
+            return;
+        }
+
+        var quote = await wallet.GetInstantStaticDepositQuoteAsync(utxo.Txid, utxo.Vout, ct);
+        TestContext.Out.WriteLine($"{utxo.Txid}:{utxo.Vout} ({(utxo.IsConfirmed ? "confirmed" : "unconfirmed")}) pays {quote.DepositAmountSats}, credits {quote.CreditAmountSats}");
+        foreach (var offered in quote.Plans)
+        {
+            TestContext.Out.WriteLine($"  plan {offered.Id}: {offered.AmountSats} sats after {offered.Confirmations} confirmation(s), {offered.Status}");
+        }
+
+        Assert.That(quote.DepositAmountSats, Is.EqualTo(utxo.AmountSats));
+        var plan = quote.Plans.OrderBy(p => p.Confirmations).First();
+        var before = (await wallet.GetBalanceAsync(ct)).SatsBalance.Owned;
+        var claimId = await wallet.ClaimInstantStaticDepositAsync(quote, plan, ct);
+        TestContext.Out.WriteLine($"claim {claimId} under plan {plan.Id}");
+        Assert.That(claimId, Is.Not.Empty);
+
+        await WaitForAsync(
+            async () =>
+            {
+                await wallet.ClaimPendingTransfersAsync(ct);
+                return (await wallet.GetBalanceAsync(ct)).SatsBalance.Owned >= before + plan.AmountSats;
+            },
+            "the credit",
+            ct);
+    }
+
     [Test]
     [CancelAfter(120_000)]
     public async Task A_hodl_invoice_carries_the_callers_payment_hash_and_holds_no_htlc_until_paid(CancellationToken ct)

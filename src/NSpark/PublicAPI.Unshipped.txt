@@ -2057,7 +2057,42 @@ NSpark.Models.HtlcStatus
 NSpark.Models.HtlcStatus.PreimageShared = 1 -> NSpark.Models.HtlcStatus
 NSpark.Models.HtlcStatus.Returned = 2 -> NSpark.Models.HtlcStatus
 NSpark.Models.HtlcStatus.WaitingForPreimage = 0 -> NSpark.Models.HtlcStatus
+NSpark.Models.InstantStaticDepositPlan
+NSpark.Models.InstantStaticDepositPlan.<Clone>$() -> NSpark.Models.InstantStaticDepositPlan!
+NSpark.Models.InstantStaticDepositPlan.AmountSats.get -> long
+NSpark.Models.InstantStaticDepositPlan.AmountSats.init -> void
+NSpark.Models.InstantStaticDepositPlan.Confirmations.get -> int
+NSpark.Models.InstantStaticDepositPlan.Confirmations.init -> void
+NSpark.Models.InstantStaticDepositPlan.Deconstruct(out string! Id, out long AmountSats, out int Confirmations, out string! Status, out string? TransferId) -> void
+NSpark.Models.InstantStaticDepositPlan.Equals(NSpark.Models.InstantStaticDepositPlan? other) -> bool
+NSpark.Models.InstantStaticDepositPlan.Id.get -> string!
+NSpark.Models.InstantStaticDepositPlan.Id.init -> void
+NSpark.Models.InstantStaticDepositPlan.InstantStaticDepositPlan(string! Id, long AmountSats, int Confirmations, string! Status, string? TransferId) -> void
+NSpark.Models.InstantStaticDepositPlan.Status.get -> string!
+NSpark.Models.InstantStaticDepositPlan.Status.init -> void
+NSpark.Models.InstantStaticDepositPlan.TransferId.get -> string?
+NSpark.Models.InstantStaticDepositPlan.TransferId.init -> void
+NSpark.Models.InstantStaticDepositQuote
+NSpark.Models.InstantStaticDepositQuote.<Clone>$() -> NSpark.Models.InstantStaticDepositQuote!
+NSpark.Models.InstantStaticDepositQuote.CreditAmountSats.get -> long
+NSpark.Models.InstantStaticDepositQuote.CreditAmountSats.init -> void
+NSpark.Models.InstantStaticDepositQuote.Deconstruct(out string! QuoteId, out string! TransactionId, out uint OutputIndex, out long DepositAmountSats, out long CreditAmountSats, out string! QuoteSignature, out System.Collections.Generic.IReadOnlyList<NSpark.Models.InstantStaticDepositPlan!>! Plans) -> void
+NSpark.Models.InstantStaticDepositQuote.DepositAmountSats.get -> long
+NSpark.Models.InstantStaticDepositQuote.DepositAmountSats.init -> void
+NSpark.Models.InstantStaticDepositQuote.Equals(NSpark.Models.InstantStaticDepositQuote? other) -> bool
+NSpark.Models.InstantStaticDepositQuote.InstantStaticDepositQuote(string! QuoteId, string! TransactionId, uint OutputIndex, long DepositAmountSats, long CreditAmountSats, string! QuoteSignature, System.Collections.Generic.IReadOnlyList<NSpark.Models.InstantStaticDepositPlan!>! Plans) -> void
+NSpark.Models.InstantStaticDepositQuote.OutputIndex.get -> uint
+NSpark.Models.InstantStaticDepositQuote.OutputIndex.init -> void
+NSpark.Models.InstantStaticDepositQuote.Plans.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.InstantStaticDepositPlan!>!
+NSpark.Models.InstantStaticDepositQuote.Plans.init -> void
+NSpark.Models.InstantStaticDepositQuote.QuoteId.get -> string!
+NSpark.Models.InstantStaticDepositQuote.QuoteId.init -> void
+NSpark.Models.InstantStaticDepositQuote.QuoteSignature.get -> string!
+NSpark.Models.InstantStaticDepositQuote.QuoteSignature.init -> void
+NSpark.Models.InstantStaticDepositQuote.TransactionId.get -> string!
+NSpark.Models.InstantStaticDepositQuote.TransactionId.init -> void
 NSpark.Services.HtlcService
+NSpark.Services.InstantStaticDepositService
 NSpark.Signer.ISparkSigner.ComputeHtlcPreimageAsync(System.Guid transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
 NSpark.Signer.SparkSigner.ComputeHtlcPreimageAsync(System.Guid transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
 NSpark.SparkConnection.CreateReadonlyClient() -> NSpark.SparkReadonlyClient!
@@ -2085,14 +2120,26 @@ override NSpark.Models.Htlc.ToString() -> string!
 override NSpark.Models.HtlcPage.Equals(object? obj) -> bool
 override NSpark.Models.HtlcPage.GetHashCode() -> int
 override NSpark.Models.HtlcPage.ToString() -> string!
+override NSpark.Models.InstantStaticDepositPlan.Equals(object? obj) -> bool
+override NSpark.Models.InstantStaticDepositPlan.GetHashCode() -> int
+override NSpark.Models.InstantStaticDepositPlan.ToString() -> string!
+override NSpark.Models.InstantStaticDepositQuote.Equals(object? obj) -> bool
+override NSpark.Models.InstantStaticDepositQuote.GetHashCode() -> int
+override NSpark.Models.InstantStaticDepositQuote.ToString() -> string!
 static NSpark.Models.Htlc.operator !=(NSpark.Models.Htlc? left, NSpark.Models.Htlc? right) -> bool
 static NSpark.Models.Htlc.operator ==(NSpark.Models.Htlc? left, NSpark.Models.Htlc? right) -> bool
 static NSpark.Models.HtlcPage.operator !=(NSpark.Models.HtlcPage? left, NSpark.Models.HtlcPage? right) -> bool
 static NSpark.Models.HtlcPage.operator ==(NSpark.Models.HtlcPage? left, NSpark.Models.HtlcPage? right) -> bool
+static NSpark.Models.InstantStaticDepositPlan.operator !=(NSpark.Models.InstantStaticDepositPlan? left, NSpark.Models.InstantStaticDepositPlan? right) -> bool
+static NSpark.Models.InstantStaticDepositPlan.operator ==(NSpark.Models.InstantStaticDepositPlan? left, NSpark.Models.InstantStaticDepositPlan? right) -> bool
+static NSpark.Models.InstantStaticDepositQuote.operator !=(NSpark.Models.InstantStaticDepositQuote? left, NSpark.Models.InstantStaticDepositQuote? right) -> bool
+static NSpark.Models.InstantStaticDepositQuote.operator ==(NSpark.Models.InstantStaticDepositQuote? left, NSpark.Models.InstantStaticDepositQuote? right) -> bool
 static NSpark.Services.HtlcService.ClaimHtlcAsync(this NSpark.SparkWallet! wallet, string! preimage, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!
 static NSpark.Services.HtlcService.CreateHtlcAsync(this NSpark.SparkWallet! wallet, string! receiverSparkAddress, long amountSats, System.DateTimeOffset expiryTime, string? preimage = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!
 static NSpark.Services.HtlcService.CreateHtlcReceiverSpendTxAsync(this NSpark.SparkWallet! wallet, string! htlcTransaction, string! paymentHash, string! hashLockPublicKey, string! sequenceLockPublicKey, string! preimage, long satsPerVbyte, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
 static NSpark.Services.HtlcService.CreateHtlcSenderSpendTxAsync(this NSpark.SparkWallet! wallet, string! htlcTransaction, string! paymentHash, string! hashLockPublicKey, string! sequenceLockPublicKey, long satsPerVbyte, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
 static NSpark.Services.HtlcService.GetHtlcPreimageAsync(this NSpark.SparkWallet! wallet, string! transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
 static NSpark.Services.HtlcService.QueryHtlcsAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IReadOnlyList<string!>? paymentHashes = null, System.Collections.Generic.IReadOnlyList<string!>? transferIds = null, NSpark.Models.HtlcStatus? status = null, NSpark.Models.HtlcRole role = NSpark.Models.HtlcRole.Receiver, int limit = 100, long offset = 0, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.HtlcPage!>!
+static NSpark.Services.InstantStaticDepositService.ClaimInstantStaticDepositAsync(this NSpark.SparkWallet! wallet, NSpark.Models.InstantStaticDepositQuote! quote, NSpark.Models.InstantStaticDepositPlan! plan, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+static NSpark.Services.InstantStaticDepositService.GetInstantStaticDepositQuoteAsync(this NSpark.SparkWallet! wallet, string! transactionId, uint? outputIndex = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.InstantStaticDepositQuote!>!
 static NSpark.Services.LightningService.CreateLightningHodlInvoiceAsync(this NSpark.SparkWallet! wallet, long amountSats, string! paymentHash, string? memo = null, int? expirySecs = null, byte[]? receiverIdentityPublicKey = null, byte[]? descriptionHash = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.LightningInvoice!>!

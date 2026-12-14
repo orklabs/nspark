@@ -98,6 +98,36 @@ internal sealed record StaticDepositQuoteData(
     [property: JsonPropertyName("credit_amount_sats")] long CreditAmountSats,
     [property: JsonPropertyName("signature")] string Signature);
 
+// create_instant_static_deposit_quote response chain
+internal sealed record InstantStaticDepositQuoteResponse(
+    [property: JsonPropertyName("create_instant_static_deposit_quote")] InstantStaticDepositQuoteOutput? Output);
+
+internal sealed record InstantStaticDepositQuoteOutput(
+    [property: JsonPropertyName("quote")] InstantStaticDepositQuoteData? Quote,
+    [property: JsonPropertyName("fulfillment_plans")] List<InstantStaticDepositPlanData>? Plans);
+
+internal sealed record InstantStaticDepositQuoteData(
+    [property: JsonPropertyName("id")] string? Id,
+    [property: JsonPropertyName("transaction_id")] string? TransactionId,
+    [property: JsonPropertyName("output_index")] long OutputIndex,
+    [property: JsonPropertyName("deposit_amount")] CoopExitFeeValue? DepositAmount,
+    [property: JsonPropertyName("credit_amount")] CoopExitFeeValue? CreditAmount,
+    [property: JsonPropertyName("quote_signature")] string? QuoteSignature);
+
+internal sealed record InstantStaticDepositPlanData(
+    [property: JsonPropertyName("id")] string? Id,
+    [property: JsonPropertyName("amount")] CoopExitFeeValue? Amount,
+    [property: JsonPropertyName("confirmations")] int Confirmations,
+    [property: JsonPropertyName("status")] string? Status,
+    [property: JsonPropertyName("transfer_spark_id")] string? TransferSparkId);
+
+// create_claim_instant_static_deposit response chain
+internal sealed record ClaimInstantStaticDepositResponse(
+    [property: JsonPropertyName("create_claim_instant_static_deposit")] ClaimInstantStaticDepositData? Output);
+
+internal sealed record ClaimInstantStaticDepositData(
+    [property: JsonPropertyName("claim_id")] string? ClaimId);
+
 // claim_static_deposit response chain
 internal sealed record ClaimStaticDepositResponse(
     [property: JsonPropertyName("claim_static_deposit")] ClaimStaticDepositData ClaimStaticDeposit);

@@ -143,6 +143,9 @@ operator stand-in and, where no funds move, against mainnet:
 - **HODL invoices.** `CreateLightningHodlInvoiceAsync(amountSats, paymentHash, …)` makes a
   Lightning invoice for a hash the caller holds. The payment arrives as an HTLC, which is
   claimed with the preimage.
+- **Instant static deposits.** `GetInstantStaticDepositQuoteAsync(txid, vout)` gets the SSP's
+  offer to credit an unconfirmed deposit to a static address. `ClaimInstantStaticDepositAsync(
+  quote, plan)` accepts one of its plans. The quote is checked against the deposit.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,

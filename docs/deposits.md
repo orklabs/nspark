@@ -193,6 +193,32 @@ Yes, that's two claim steps for a static deposit:
 This mirrors how Lightning receives work (the SSP creates a pending
 transfer, you claim).
 
+### Instant claims (before confirmation)
+
+The SSP can also credit a static deposit before it confirms, under an instant quote. The quote
+offers plans, each crediting an amount once the deposit has a given number of confirmations
+(0 for an immediate credit):
+
+```csharp
+var quote = await wallet.GetInstantStaticDepositQuoteAsync(transactionId: "abc...");
+var plan = quote.Plans.First(p => p.Confirmations == 0);
+var claimId = await wallet.ClaimInstantStaticDepositAsync(quote, plan);
+await wallet.ClaimPendingTransfersAsync();   // the credit arrives as a Spark transfer
+```
+
+The quote is checked before it is returned:
+
+- it must name the output you asked about;
+- its amounts must be in sats;
+- the credit and every plan must be at most the deposit's value.
+
+The claim signs the quoted credit for that plan, so the SSP cannot credit less. A plan that
+waits for confirmations signs the same fixed-amount claim as `ClaimStaticDepositAsync`. An
+immediate plan signs a statement that also names the deposit's value and the static address.
+This follows the reference SDK's `getInstantStaticDepositQuote` and
+`claimInstantStaticDeposit`. Like every static deposit claim, it hands the static deposit key
+to the SSP.
+
 ### Listing static deposit UTXOs
 
 `GetStaticDepositUtxosAsync` pages through the UTXOs paid to an identity's static deposit

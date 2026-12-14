@@ -207,6 +207,54 @@ internal static class Mutations
         }
         """;
 
+    /// <summary>The SSP's quote for crediting a static deposit before it confirms, and its plans.</summary>
+    public const string InstantStaticDepositQuote = """
+        mutation CreateInstantStaticDepositQuote(
+            $transaction_id: String!,
+            $output_index: Int!,
+            $network: BitcoinNetwork!
+        ) {
+            create_instant_static_deposit_quote(input: {
+                transaction_id: $transaction_id,
+                output_index: $output_index,
+                network: $network
+            }) {
+                quote {
+                    id
+                    transaction_id
+                    output_index
+                    deposit_amount { original_value original_unit }
+                    credit_amount { original_value original_unit }
+                    quote_signature
+                }
+                fulfillment_plans {
+                    id
+                    amount { original_value original_unit }
+                    confirmations
+                    status
+                    transfer_spark_id
+                }
+            }
+        }
+        """;
+
+    /// <summary>Claims a static deposit under an instant quote's plan.</summary>
+    public const string ClaimInstantStaticDeposit = """
+        mutation ClaimInstantStaticDeposit(
+            $static_deposit_quote_id: ID!,
+            $static_deposit_address_private_key_share: String!,
+            $signature: String!
+        ) {
+            create_claim_instant_static_deposit(input: {
+                static_deposit_quote_id: $static_deposit_quote_id,
+                static_deposit_address_private_key_share: $static_deposit_address_private_key_share,
+                signature: $signature
+            }) {
+                claim_id
+            }
+        }
+        """;
+
     public const string RequestSwap = """
         mutation RequestSwap(
             $adaptor_pubkey: PublicKey!,
