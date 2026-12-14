@@ -473,6 +473,49 @@ public class TokenBalanceTests
         state.MetadataRequestSizes.Should().Equal(500, 500, 200);
     }
 
+    private static QueryTokenOutputsResponse Page(IEnumerable<OutputWithPreviousTransactionData> outputs, bool hasNextPage, string nextCursor)
+    {
+        var page = new QueryTokenOutputsResponse { PageResponse = new NSpark.Proto.PageResponse { HasNextPage = hasNextPage, NextCursor = nextCursor } };
+        page.OutputsWithPreviousTransactionData.AddRange(outputs);
+        return page;
+    }
+
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task Outputs_are_paged_while_the_coordinator_says_another_page_follows(CancellationToken ct)
+    {
+        var state = FakeOperatorState.Accepting();
+        var outputs = Outputs(5);
+
+        // The last page still names a cursor, which is not followed.
+        state.PageTokenOutputs(Page(outputs.Take(3), hasNextPage: true, "page-2"), Page(outputs.Skip(3), hasNextPage: false, "page-3"));
+
+        var balances = await FakeOperator.RunAsync(state, wallet => wallet.GetTokenBalancesAsync(ct));
+
+        balances.Should().HaveCount(5);
+        state.TokenOutputCursors.Should().Equal(string.Empty, "page-2");
+    }
+
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task A_coordinator_that_repeats_a_cursor_is_refused_rather_than_followed_forever(CancellationToken ct)
+    {
+        var state = FakeOperatorState.Accepting();
+        var outputs = Outputs(3);
+        state.PageTokenOutputs(
+            Page(outputs.Take(1), hasNextPage: true, "page-2"),
+            Page(outputs.Skip(1).Take(1), hasNextPage: true, "page-3"),
+            Page(outputs.Skip(2), hasNextPage: true, "page-2"));
+
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            var act = () => wallet.GetTokenBalancesAsync(ct);
+            await act.Should().ThrowAsync<NSpark.Exceptions.SparkUntrustedResponseException>();
+        });
+
+        state.TokenOutputCursors.Should().Equal(string.Empty, "page-2", "page-3");
+    }
+
     [Test]
     [CancelAfter(60_000)]
     public async Task Tokens_that_cannot_be_read_cost_GetBalance_its_token_balances_not_the_sats(CancellationToken ct)

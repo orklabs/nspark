@@ -96,6 +96,11 @@ will be reflected here.
   DEADLINE_EXCEEDED or CANCELLED exchange is no longer retried: it ends the attempt with
   `SparkConnectionException`. UNAVAILABLE, INTERNAL and UNKNOWN are still retried. Before, up
   to 8 exchanges with a 60 s deadline each could hold a call for minutes.
+- **Token output paging follows the reference SDK.** `GetTokenBalancesAsync`,
+  `GetTokenOutputsAsync` and the token transactions followed any non-empty next cursor, so a
+  coordinator repeating a cursor kept the wallet paging forever. A page is now followed only
+  when it says another page follows, and a repeated cursor throws
+  `SparkUntrustedResponseException` (`token.outputs`).
 
 ## [0.3.0-alpha.2] - 2026-10-24
 

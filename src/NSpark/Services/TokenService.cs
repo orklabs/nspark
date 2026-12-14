@@ -787,8 +787,9 @@ public static class TokenService
         var network = wallet.Options.ProtoNetwork();
 
         var all = new List<OutputWithPreviousTransactionData>();
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
         string? cursor = null;
-        do
+        while (true)
         {
             var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
             var request = new QueryTokenOutputsRequest
@@ -815,13 +816,21 @@ public static class TokenService
 
             all.AddRange(response.OutputsWithPreviousTransactionData);
 
-            cursor = response.PageResponse is { NextCursor: { Length: > 0 } next }
-                ? next
-                : null;
-        }
-        while (cursor is not null);
+            // Only a page that says another follows is followed, as in the reference SDK; a
+            // cursor already followed would page forever.
+            if (response.PageResponse is not { HasNextPage: true, NextCursor: { Length: > 0 } next })
+            {
+                return all;
+            }
 
-        return all;
+            if (!seenCursors.Add(next))
+            {
+                throw new SparkUntrustedResponseException(
+                    "token.outputs", "The coordinator repeated a token output page cursor while paging.");
+            }
+
+            cursor = next;
+        }
     }
 
     /// <summary>

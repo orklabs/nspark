@@ -70,6 +70,8 @@ internal sealed class FakeOperatorState
     private readonly List<TransferFilter> _transferFilters = [];
     private readonly List<Transfer> _pendingTransfers = [];
     private readonly List<OutputWithPreviousTransactionData> _tokenOutputs = [];
+    private readonly Queue<QueryTokenOutputsResponse> _tokenOutputPages = new();
+    private readonly List<string> _tokenOutputCursors = [];
     private readonly List<int> _metadataRequestSizes = [];
     private readonly List<IReadOnlyList<string>> _startedSpends = [];
     private readonly List<(BroadcastTransactionRequest Request, string? IdempotencyKey)> _broadcasts = [];
@@ -204,6 +206,30 @@ internal sealed class FakeOperatorState
         {
             _tokenOutputs.Clear();
             _tokenOutputs.AddRange(outputs);
+        }
+    }
+
+    /// <summary>Pages <c>query_token_outputs</c> answers in turn, whatever cursor is asked for.</summary>
+    public void PageTokenOutputs(params QueryTokenOutputsResponse[] pages)
+    {
+        lock (_gate)
+        {
+            foreach (var page in pages)
+            {
+                _tokenOutputPages.Enqueue(page);
+            }
+        }
+    }
+
+    /// <summary>The cursor each <c>query_token_outputs</c> call asked for, empty for the first page.</summary>
+    public IReadOnlyList<string> TokenOutputCursors => Snapshot(_tokenOutputCursors);
+
+    internal QueryTokenOutputsResponse? NextTokenOutputPage(string cursor)
+    {
+        lock (_gate)
+        {
+            _tokenOutputCursors.Add(cursor);
+            return _tokenOutputPages.Count > 0 ? _tokenOutputPages.Dequeue() : null;
         }
     }
 
@@ -635,6 +661,12 @@ internal sealed class FakeOperatorHandler : HttpMessageHandler
         {
             case "query_token_outputs":
             {
+                var query = QueryTokenOutputsRequest.Parser.ParseFrom(payload);
+                if (_state.NextTokenOutputPage(query.PageRequest?.Cursor ?? string.Empty) is { } page)
+                {
+                    return Ok(page);
+                }
+
                 var response = new QueryTokenOutputsResponse();
                 response.OutputsWithPreviousTransactionData.AddRange(_state.TokenOutputs());
                 return Ok(response);
