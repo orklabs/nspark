@@ -218,6 +218,10 @@ operator stand-in and, where no funds move, against mainnet:
   against an older state. This applies to the node, refund and HTLC transactions of sends,
   claims, swaps, exits, renewals, deposits and Lightning payments.
 - The protos are vendored from the reference SDK 0.17.0 (they were at `0b3a32a`, 0.10.0).
+- **A token send that is short only because outputs are set aside says so.** A send's outputs
+  stay set aside for 30 s after it fails, as in the reference SDK, since the operators may still
+  hold its transaction. A send in that window used to report "need 10, have 0" for a balance the
+  wallet has. It now adds how many outputs are set aside and until when.
 
 ### Deprecated
 - `WalletSettings.MasterIdentityPublicKeyHex` is now `ViewerIdentityPublicKeyHex`, the name the

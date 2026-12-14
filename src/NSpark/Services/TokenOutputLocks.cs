@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using NSpark.Exceptions;
 using NSpark.Proto.Token;
 
 namespace NSpark.Services;
@@ -57,7 +58,22 @@ internal sealed class TokenOutputLocks
             }
 
             var spendable = outputs.Where(o => IsAvailable(o) && !_lockedAt.ContainsKey(Key(o))).ToList();
-            var selected = select(spendable);
+            List<OutputWithPreviousTransactionData> selected;
+            try
+            {
+                selected = select(spendable);
+            }
+            catch (SparkConfigurationException ex) when (outputs.Count(o => IsAvailable(o) && _lockedAt.ContainsKey(Key(o))) is var held and > 0)
+            {
+                // Short only because of the locks: say so, or the caller reads a balance it does have as missing.
+                throw new SparkConfigurationException(
+                    ex.Operation,
+                    $"{ex.Message} Another {held} output(s) were picked by a send from this wallet in the last {Expiry.TotalSeconds:0} s "
+                    + "that failed or has not finished. The operators may still hold that send's transaction, so they are not picked "
+                    + $"again until {Expiry.TotalSeconds:0} s after it, unless it completes.",
+                    ex);
+            }
+
             foreach (var output in selected)
             {
                 _lockedAt[Key(output)] = now;

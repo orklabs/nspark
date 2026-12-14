@@ -103,6 +103,21 @@ public class TokenOutputLockTests
     }
 
     [Test]
+    public void A_pick_short_only_because_of_locks_says_the_rest_is_held_by_a_recent_send()
+    {
+        var locks = new TokenOutputLocks();
+        var outputs = new[] { Output(0), Output(1) };
+        locks.Acquire(outputs, o => o.Take(1).ToList()).Should().HaveCount(1);
+
+        var act = () => locks.Acquire(outputs, o => TokenService.SelectTokenOutputs(o, 200, TokenSelectionStrategy.SmallFirst));
+
+        act.Should().Throw<SparkConfigurationException>()
+            .WithMessage("Insufficient token balance: need 200, have 100. Another 1 output(s) were picked by a send from this wallet in the last 30 s*");
+        var unlocked = () => new TokenOutputLocks().Acquire(outputs, o => TokenService.SelectTokenOutputs(o, 300, TokenSelectionStrategy.SmallFirst));
+        unlocked.Should().Throw<SparkConfigurationException>().WithMessage("Insufficient token balance: need 300, have 200.");
+    }
+
+    [Test]
     public async Task Concurrent_picks_never_share_an_output()
     {
         var locks = new TokenOutputLocks();

@@ -130,6 +130,18 @@ await issuer.UnfreezeTokensAsync("btkn1…", "spark1…");
 A token created with `isFreezable: false` cannot be frozen; the operators refuse the request.
 A refusal throws `SparkConnectionException` with the operator's status.
 
+While its outputs are frozen, the holder's sends of the token are refused with `RpcException`
+`FailedPrecondition` ("at least one input is frozen"). Once released, the holder can send them
+30 seconds after its last refused send (see below).
+
+## After a send fails
+
+A send sets aside the outputs it picks for 30 seconds, as the reference SDK does. A send that
+fails does not give them back early: the operators may still hold its transaction, and of two
+transactions that spend one output they keep only one. So for 30 seconds after a failed send its
+outputs are not picked again, unless the operators report them spent sooner. A send left short
+by this fails with `SparkConfigurationException`, which says how many outputs are set aside.
+
 ## See also
 
 - [`spark-payments.md`](spark-payments.md): token invoices
