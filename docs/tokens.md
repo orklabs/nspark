@@ -6,6 +6,37 @@ transaction the wallet signed (see [`configuration.md`](configuration.md)). Toke
 
 All the calls here are extension methods in `NSpark.Services`.
 
+## Transaction history
+
+```csharp
+// The wallet's own token transactions, a page at a time.
+var page = await wallet.QueryTokenTransactionsAsync();
+while (page.NextCursor is { } cursor)
+{
+    page = await wallet.QueryTokenTransactionsAsync(cursor: cursor);
+}
+
+// By token, issuer, address or output.
+var filter = new TokenTransactionFilter { TokenIdentifiers = ["btkn1…"] };
+var mints = await wallet.QueryTokenTransactionsAsync(filter, pageSize: 100);
+
+// By hash.
+var records = await wallet.QueryTokenTransactionsByHashAsync(["9f3c…"]);
+```
+
+- **Filters.** With no filter, the history is the wallet's own address. The reference SDK
+  sends an empty filter instead. A filter can name Spark addresses, issuer keys, token
+  identifiers or output ids.
+- **Order.** Mainnet operators list the oldest transactions first. `direction: Previous` with
+  no cursor returns the newest page.
+- **Page size.** Operators cap a page at 100, although the proto allows 1,000.
+- **Checks.** Each V3 record is checked against its transaction hash. The record is rebuilt
+  as the final transaction and hashed, and a mismatch throws
+  `SparkUntrustedResponseException`. Older V2 records are reported as given, since their
+  legacy hashing is gone. The reference SDK does not check history at all.
+
+A `SparkReadonlyClient` reads the same history, but needs an explicit filter.
+
 ## Freezing a holder's outputs (issuers)
 
 The issuer of a token created as freezable can freeze a holder's outputs of it, and release

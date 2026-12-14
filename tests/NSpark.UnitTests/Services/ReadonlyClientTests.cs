@@ -178,6 +178,8 @@ public class ReadonlyClientTests
         await FluentActions.Awaiting(() => reader.GetTransfersAsync(Address, limit: 0, ct: ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => reader.GetTransfersByIdsAsync([], ct: ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => reader.GetTransfersByIdsAsync(["transfer-1"], ct: ct)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => reader.GetTokenTransactionsAsync(new TokenTransactionFilter(), ct: ct))
+            .Should().ThrowAsync<ArgumentException>().WithMessage("*Name the transactions*");
         state.Calls.Should().BeEmpty("nothing is asked for a read refused on its face");
 
         await FluentActions.Awaiting(() => reader.GetTransfersByIdsAsync(["6f0c1c62-0b1d-4c0e-9b8e-1a2b3c4d5e01"], ct: ct))

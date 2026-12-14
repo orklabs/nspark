@@ -254,6 +254,47 @@ public sealed class SparkReadonlyClient
         CancellationToken ct = default) =>
         DepositService.GetStaticDepositUtxosAsync(_reader, Identity(sparkAddress), pageSize, cursor, excludeClaimed, includePending, ct);
 
+    // ───────────────────────────────── Tokens ─────────────────────────────────
+
+    /// <summary>
+    /// A page of the token transactions <paramref name="filter"/> selects, oldest first. The newest
+    /// page is the one <see cref="TokenTransactionPageDirection.Previous"/> reads without a cursor.
+    /// </summary>
+    /// <param name="filter">Which transactions: by Spark address, issuer, token or output; at least one.</param>
+    /// <param name="pageSize">How many on a page, 1 to <see cref="TokenHistoryService.MaxPageSize"/>.</param>
+    /// <param name="cursor">A cursor from an earlier page, or <c>null</c> for the first.</param>
+    /// <param name="direction">Which way to page from <paramref name="cursor"/>.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <exception cref="ArgumentException">An empty filter, an issuer that is not a public key, an output id that is not a UUID, or a page size out of range.</exception>
+    /// <exception cref="SparkConfigurationException">A Spark address or token identifier that is not one on the client's network.</exception>
+    /// <exception cref="SparkUntrustedResponseException">A transaction's content does not hash to the hash the operators report for it.</exception>
+    public Task<TokenTransactionPage> GetTokenTransactionsAsync(
+        TokenTransactionFilter filter,
+        int pageSize = TokenHistoryService.DefaultPageSize,
+        string? cursor = null,
+        TokenTransactionPageDirection direction = TokenTransactionPageDirection.Next,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        return TokenHistoryService.QueryTokenTransactionsAsync(_reader, defaultOwner: null, filter, pageSize, cursor, direction, ct);
+    }
+
+    /// <summary>
+    /// The token transactions with <paramref name="transactionHashesHex"/>, in the order asked; a
+    /// hash the operators do not know is left out.
+    /// </summary>
+    /// <param name="transactionHashesHex">Token transaction hashes, 64 hex characters each.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <exception cref="ArgumentException">No hash, or one that is not 32 bytes of hex.</exception>
+    /// <exception cref="SparkUntrustedResponseException">
+    /// The operators answered with a transaction not asked for, or one whose content does not hash
+    /// to the hash they report for it.
+    /// </exception>
+    public Task<IReadOnlyList<TokenTransactionRecord>> GetTokenTransactionsByHashAsync(
+        IEnumerable<string> transactionHashesHex,
+        CancellationToken ct = default) =>
+        TokenHistoryService.QueryTokenTransactionsByHashAsync(_reader, transactionHashesHex, ct);
+
     private byte[] Identity(string sparkAddress)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sparkAddress);

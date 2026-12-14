@@ -61,6 +61,7 @@ Every read names the wallet by its Spark address on the client's network:
 | UTXOs at a deposit address | `GetUtxosForDepositAddressAsync` |
 | Static deposit UTXOs, paged | `GetStaticDepositUtxosAsync` |
 | Token balances | `GetTokenBalancesAsync` |
+| Token transactions, by filter or by hash | `GetTokenTransactionsAsync`, `GetTokenTransactionsByHashAsync` |
 
 `CreateReadonlyClientAsync(signer)` signs in with any `ISparkSigner`: only its identity key is
 used, to sign in. The client checks answers the same way a wallet does, because a wallet's own
@@ -72,3 +73,4 @@ clients. The public client and a stranger saw none, while the viewer and the own
 ## See also
 
 - [`trust-model.md`](trust-model.md)
+- [`tokens.md`](tokens.md): token history filters

@@ -336,6 +336,48 @@ public class ReferenceFeatureIntegrationTests
     }
 
     [Test]
+    [CancelAfter(120_000)]
+    public async Task A_wallets_token_transactions_page_by_cursor_and_read_the_same_by_their_hashes(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var first = await wallet.QueryTokenTransactionsAsync(pageSize: 3, ct: ct);
+        Assume.That(first.Transactions, Is.Not.Empty, "wallet A has no token transactions");
+        foreach (var record in first.Transactions)
+        {
+            TestContext.Out.WriteLine(
+                $"{record.TransactionHashHex} v{record.Version} {record.Kind} {record.State} {record.CreatedAt:O} spent {record.Spent.Count} outputs {record.Outputs.Count} invoices {record.Invoices.Count}");
+        }
+
+        TestContext.Out.WriteLine($"next {first.NextCursor} previous {first.PreviousCursor}");
+        Assert.That(first.Transactions, Has.Count.LessThanOrEqualTo(3));
+        Assert.That(
+            first.Transactions.All(t => t.Outputs.Any(o => o.OwnerPublicKeyHex == wallet.IdentityPublicKeyHex)
+                || t.IssuerPublicKeyHex == wallet.IdentityPublicKeyHex
+                || t.Spent.Count > 0),
+            Is.True);
+
+        var byHash = await wallet.QueryTokenTransactionsByHashAsync(first.Transactions.Select(t => t.TransactionHashHex), ct);
+        Assert.That(byHash.Select(t => t.TransactionHashHex), Is.EqualTo(first.Transactions.Select(t => t.TransactionHashHex)));
+        Assert.That(byHash.Select(t => t.Outputs.Count), Is.EqualTo(first.Transactions.Select(t => t.Outputs.Count)));
+
+        if (first.NextCursor is { } next)
+        {
+            var second = await wallet.QueryTokenTransactionsAsync(pageSize: 3, cursor: next, ct: ct);
+            TestContext.Out.WriteLine($"page 2: {string.Join(", ", second.Transactions.Select(t => $"{t.TransactionHashHex[..12]} {t.CreatedAt:O}"))}");
+            Assert.That(second.Transactions.Select(t => t.TransactionHashHex), Has.None.AnyOf(first.Transactions.Select(t => t.TransactionHashHex).ToArray()));
+        }
+
+        // Oldest first: the newest page, read backwards from no cursor, is no older than the first.
+        var newest = await wallet.QueryTokenTransactionsAsync(pageSize: 3, direction: TokenTransactionPageDirection.Previous, ct: ct);
+        TestContext.Out.WriteLine($"newest: {string.Join(", ", newest.Transactions.Select(t => $"{t.TransactionHashHex[..12]} v{t.Version} {t.CreatedAt:O}"))}");
+        Assert.That(newest.Transactions, Is.Not.Empty);
+        Assert.That(newest.Transactions.Min(t => t.CreatedAt), Is.GreaterThanOrEqualTo(first.Transactions.Max(t => t.CreatedAt)));
+        Assert.That(newest.NextCursor, Is.Null, "nothing is newer");
+
+        Assert.That(await wallet.QueryTokenTransactionsByHashAsync([new string('0', 64)], ct), Is.Empty);
+    }
+
+    [Test]
     [CancelAfter(180_000)]
     public async Task A_public_reader_reads_a_wallet_as_the_wallet_reads_itself(CancellationToken ct)
     {
@@ -369,6 +411,10 @@ public class ReferenceFeatureIntegrationTests
         var byId = await reader.GetTransfersByIdsAsync(readTransfers.Transfers.Select(t => t.Id).Reverse(), address, ct);
         Assert.That(byId.Select(t => t.Id), Is.EqualTo(readTransfers.Transfers.Select(t => t.Id).Reverse()));
         Assert.That(byId.Select(t => t.ValueSentByWalletSats + t.ValueReceivedByWalletSats), Is.EqualTo(readTransfers.Transfers.Select(t => t.ValueSentByWalletSats + t.ValueReceivedByWalletSats).Reverse()));
+
+        var ownHistory = await wallet.QueryTokenTransactionsAsync(pageSize: 3, ct: ct);
+        var readHistory = await reader.GetTokenTransactionsAsync(new TokenTransactionFilter { SparkAddresses = [address] }, pageSize: 3, ct: ct);
+        Assert.That(readHistory.Transactions.Select(t => t.TransactionHashHex), Is.EqualTo(ownHistory.Transactions.Select(t => t.TransactionHashHex)));
         Assert.That(reader.ViewerIdentityPublicKeyHex, Is.Null);
     }
 

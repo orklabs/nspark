@@ -98,6 +98,14 @@ operator stand-in and, where no funds move, against mainnet:
 - **Token freeze.** `FreezeTokensAsync(tokenIdentifier, holderSparkAddress)` and
   `UnfreezeTokensAsync` (from the issuer SDK) let the issuer of a freezable token freeze a
   holder's outputs and release them. `TokenFreezeResult` lists the outputs and their total.
+- **Token history.**
+  - `QueryTokenTransactionsAsync(filter, pageSize, cursor, direction)` pages through token
+    transactions by owner, issuer, token, output or hash. With no filter it shows the wallet's
+    own transactions.
+  - `QueryTokenTransactionsByHashAsync(hashes)` looks transactions up by hash.
+
+  Each V3 record is checked against its transaction hash; the reference SDK does not check
+  history. Operators list the oldest first and cap a page at 100.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key
