@@ -146,7 +146,7 @@ NSpark targets a **1.0.0** release on NuGet. Until then, versions are published 
 | On-chain deposits / withdrawals | ✅ |
 | Static deposits (claim with a checked quote, refund) | ✅ |
 | Spark-to-Spark transfers | ✅ |
-| Tokens (V3 transactions; V2 on request) | ✅ |
+| Tokens (V3 transactions) | ✅ |
 | Self-healing event stream | ✅ |
 | Unilateral-exit recovery snapshots | ✅ |
 | Leaf renewal & consolidation | ✅ |

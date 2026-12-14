@@ -247,7 +247,7 @@ public class TokenTransferIdempotencyTests
     {
         var attempts = new TokenTransferAttempts();
         var request = new TokenTransferAttempts.Request(new byte[32], 1, new byte[33]);
-        var attempt = new TokenTransferAttempts.Attempt(request, new TokenTransactionDraft.V3(new PartialTokenTransaction()), []);
+        var attempt = new TokenTransferAttempts.Attempt(request, new PartialTokenTransaction(), []);
 
         for (var index = 0; index <= TokenTransferAttempts.Capacity; index++)
         {
@@ -272,7 +272,14 @@ public class TokenTransactionV3Tests
 
     private static string FinalHash(PartialTokenTransaction partial) => Hex(ProtoHash.Hash(FakeOperatorHandler.Finalize(partial)));
 
-    private static readonly string s_receiver = SparkAddress.Encode(TokenHashVectorTests.Key(25), SparkNetwork.Regtest);
+    /// <summary>A compressed public key, distinct per <paramref name="second"/>.</summary>
+    internal static byte[] Key(byte second, byte last = 46) =>
+    [
+        0x02, second, 155, 208, 90, 72, 211, 120, 244, 69, 99, 28, 101, 149, 222, 123,
+        50, 252, 63, 99, 54, 137, 226, 7, 224, 163, 122, 93, 248, 42, 159, 173, last,
+    ];
+
+    private static readonly string s_receiver = SparkAddress.Encode(Key(25), SparkNetwork.Regtest);
 
     /// <summary>Runs <paramref name="body"/> on a wallet holding one 100-token output, against a stand-in that finalizes broadcasts, altered by <paramref name="tamper"/>.</summary>
     private static async Task WithFinalizingOperatorAsync(Func<SparkWallet, FakeOperatorState, Task> body, Action<FinalTokenTransaction>? tamper = null)
@@ -320,7 +327,6 @@ public class TokenTransactionV3Tests
             var request = OnlyBroadcast(state);
             var partial = request.PartialTokenTransaction;
             result.TransactionHash.Should().Be(FinalHash(partial));
-            state.StartedTransactions.Should().BeEmpty();
 
             partial.Version.Should().Be(3u);
             var metadata = partial.TokenTransactionMetadata;
@@ -333,7 +339,7 @@ public class TokenTransactionV3Tests
             partial.TransferInput.OutputsToSpend.Select(o => o.PrevTokenTransactionVout).Should().Equal(0u);
 
             partial.PartialTokenOutputs.Select(o => Hex(o.OwnerPublicKey.ToByteArray()))
-                .Should().Equal(Hex(TokenHashVectorTests.Key(25)), wallet.IdentityPublicKeyHex);
+                .Should().Equal(Hex(Key(25)), wallet.IdentityPublicKeyHex);
             partial.PartialTokenOutputs.Select(o => TokenService.DecodeUInt128(o.TokenAmount)).Should().Equal((UInt128)40, (UInt128)60);
             foreach (var output in partial.PartialTokenOutputs)
             {
@@ -405,7 +411,7 @@ public class TokenTransactionV3Tests
 
     private static readonly (string Label, Action<FinalTokenTransaction> Tamper)[] s_tamperings =
     [
-        ("output owner redirected", f => f.FinalTokenOutputs[0].PartialTokenOutput.OwnerPublicKey = ByteString.CopyFrom(TokenHashVectorTests.Key(99))),
+        ("output owner redirected", f => f.FinalTokenOutputs[0].PartialTokenOutput.OwnerPublicKey = ByteString.CopyFrom(Key(99))),
         ("output amount changed", f => f.FinalTokenOutputs[0].PartialTokenOutput.TokenAmount = TokenService.EncodeUInt128(41)),
         ("withdraw bond changed", f => f.FinalTokenOutputs[1].PartialTokenOutput.WithdrawBondSats = 1),
         ("revocation commitment missing", f => f.FinalTokenOutputs[1].RevocationCommitment = ByteString.Empty),
@@ -431,24 +437,6 @@ public class TokenTransactionV3Tests
             tamper);
     }
 
-    [Test]
-    [CancelAfter(60_000)]
-    public async Task V2_is_still_used_when_configured(CancellationToken ct)
-    {
-        var state = FakeOperatorState.Accepting();
-
-        await FakeOperator.RunAsync(
-            state,
-            async wallet =>
-            {
-                state.SetTokenOutputs(TokenOutputLockTests.WalletOutputs(wallet, [100]));
-                await ((Func<Task>)(() => TokenOutputLockTests.SendToSelfAsync(wallet, ct))).Should().ThrowAsync<RpcException>();
-            },
-            TokenTransactionVersion.V2);
-
-        state.StartedTransactions.Should().ContainSingle().Which.Transaction.Version.Should().Be(2u);
-        state.Broadcasts.Should().BeEmpty();
-    }
 }
 
 /// <summary>Token balances against the operator stand-in, which refuses metadata queries for more than 500 tokens as the operators do.</summary>

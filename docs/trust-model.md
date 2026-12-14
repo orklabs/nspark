@@ -73,7 +73,7 @@ Lightspark's key by mistake — those operations throw before any leaf moves.
 | SSP fee misreporting | Fees are read in the unit the SSP reports (SATOSHI, MILLISATOSHI rounded up); any other unit is refused. |
 | Coordinator substituting a deposit address | Before a deposit address is returned: the operators' proof of possession (BIP-340), every operator's signature over the address against the configured keys (the coordinator's too for static addresses), and that the address pays the verifying key. |
 | Coordinator injecting an operator | The operator list it reports must match the configuration; secret shares are only encrypted to configured identity keys. |
-| Coordinator altering a token transaction | V3: the final transaction must be the partial one signed (protohash-compared, with the server-set fields only). V2: inputs, outputs, owners, amounts, withdraw bond and locktime, operator keys, client timestamp and a keyshare naming the configured operators are checked before signing. |
+| Coordinator altering a token transaction | The final transaction must be the partial one signed (protohash-compared, with the server-set fields only). |
 | Sender planting a transfer the wallet refuses | The sender's signature on every leaf is verified before a claim; a transfer that fails is recorded and skipped, and never blocks the others. |
 | Hostile amounts and transactions | Reported amounts are capped at the bitcoin supply; every transaction from an operator, the SSP or a block explorer is parsed with bounds checks, and a deposit transaction must hash to its txid. |
 | Token replay against SO | Challenge-response auth with per-call signed challenge; tokens are TTL-bounded, and a token the operator rejects is dropped at once. |

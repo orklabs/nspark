@@ -355,31 +355,6 @@ public class TokenLifecycleTests
     }
 
     [Test]
-    public async Task V2_token_transactions_still_work_when_configured()
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CurrentContext.CancellationToken);
-        cts.CancelAfter(Timeout);
-        var ct = cts.Token;
-        var token = await IssuedTokenAsync(ct);
-        using var v2Client = new SparkConnection(
-            Options.Create(new SparkOptions { Network = SparkNetwork.Mainnet, TokenTransactionVersion = TokenTransactionVersion.V2 }),
-            new HttpClient());
-        var walletAv2 = await v2Client.CreateWalletAsync(MnemonicA, ct: ct);
-        var before = await TokenBalanceAsync(_walletB, token, ct);
-
-        var hash = await walletAv2.TransferTokensAsync(token, 3, _walletB.GetSparkAddress(), ct: ct);
-        TestContext.Out.WriteLine($"V2 send: {hash.TransactionHash}");
-        await ExpectOperatorsKnowAsync(hash.TransactionHash, walletAv2, 2, ct);
-        await Task.Delay(TimeSpan.FromSeconds(5), ct);
-        Assert.That(await TokenBalanceAsync(_walletB, token, ct), Is.EqualTo(before + 3));
-
-        // Back to A, as V3.
-        await _walletB.TransferTokensAsync(token, 3, _walletA.GetSparkAddress(), ct: ct);
-        await Task.Delay(TimeSpan.FromSeconds(5), ct);
-        Assert.That(await TokenBalanceAsync(_walletB, token, ct), Is.EqualTo(before));
-    }
-
-    [Test]
     public async Task TransferTokens_should_fail_cleanly_when_token_unknown()
     {
         // No-funds scenario: transferring a token with no held outputs should

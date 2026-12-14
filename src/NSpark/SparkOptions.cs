@@ -14,22 +14,6 @@ public enum SparkNetwork
     Regtest,
 }
 
-/// <summary>How token transactions are sent to the operators.</summary>
-public enum TokenTransactionVersion
-{
-    /// <summary>
-    /// One <c>broadcast_transaction</c> call, signed over the protohash of the partial
-    /// transaction: the reference SDK's default, and the format the operators are moving to.
-    /// </summary>
-    V3,
-
-    /// <summary>
-    /// <c>start_transaction</c> then <c>commit_transaction</c>, signed over the V2 hashes. Kept
-    /// while the operators accept it, as the reference SDK keeps it.
-    /// </summary>
-    V2,
-}
-
 /// <summary>
 /// Signing Operator configuration: address, identifier, and identity public key.
 /// The identifier is used as the map key in gRPC requests.
@@ -79,9 +63,6 @@ public sealed class SparkOptions
     /// </summary>
     public string? SspIdentityPublicKeyHex { get; set; }
 
-    /// <summary>How token transactions are sent: <see cref="TokenTransactionVersion.V3"/> by default, as in the reference SDK.</summary>
-    public TokenTransactionVersion TokenTransactionVersion { get; set; } = TokenTransactionVersion.V3;
-
     /// <summary>
     /// FROST signing threshold the operators enforce. <c>null</c> (the default) derives it from
     /// the number of configured operators the way the Spark deployments do: 2 of 3 on mainnet,
@@ -90,16 +71,16 @@ public sealed class SparkOptions
     public uint? SigningThreshold { get; set; }
 
     /// <summary>
-    /// Withdraw bond, in satoshis, the coordinator is expected to set on every token output it
-    /// finalises. A final token transaction carrying a different bond is refused before the
-    /// wallet signs it (reference SDK default: 10 000).
+    /// Withdraw bond, in satoshis, the wallet sets on every token output it creates. The operators
+    /// refuse a transaction whose outputs carry another value than their network's (reference SDK
+    /// default: 10 000).
     /// </summary>
     public ulong ExpectedWithdrawBondSats { get; set; } = 10_000;
 
     /// <summary>
-    /// Relative block locktime the coordinator is expected to set on every token output it
-    /// finalises. A final token transaction carrying a different locktime is refused before the
-    /// wallet signs it (reference SDK default: 1 000).
+    /// Relative block locktime the wallet sets on every token output it creates. The operators
+    /// refuse a transaction whose outputs carry another value than their network's (reference SDK
+    /// default: 1 000).
     /// </summary>
     public ulong ExpectedWithdrawRelativeBlockLocktime { get; set; } = 1_000;
 

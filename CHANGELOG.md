@@ -10,6 +10,12 @@ will be reflected here.
 
 ## [Unreleased]
 
+### Removed
+- **Breaking:** `TokenTransactionVersion` and `SparkOptions.TokenTransactionVersion`. The
+  operators no longer serve `start_transaction` / `commit_transaction` (reference SDK 0.14.0;
+  V2 left the reference SDK in 0.13.0), so every V2 token transaction failed at its first call.
+  Token transactions are V3, which was already the default. Migration: delete the setting.
+
 ## [0.3.0-alpha.2] - 2026-10-24
 
 ### Added

@@ -23,8 +23,6 @@ public sealed class SparkOptions
     public string? SspIdentityPublicKeyHex { get; set; }
     public string? EffectiveSspIdentityPublicKeyHex { get; }
 
-    public TokenTransactionVersion TokenTransactionVersion { get; set; } = TokenTransactionVersion.V3;
-
     public uint? SigningThreshold { get; set; }
     public uint EffectiveSigningThreshold { get; }
 
@@ -226,27 +224,18 @@ key while another SSP is asked to act on the transfer. A key that is not a
 compressed secp256k1 key (33 bytes, `02`/`03` prefix) is refused the same
 way.
 
-### `TokenTransactionVersion`
-
-- Type: `TokenTransactionVersion` (`V3` | `V2`)
-- Default: `V3`
-
-How token transactions (`TransferTokensAsync`, `MintTokensAsync`,
-`BurnTokensAsync`, `CreateTokenAsync`) are sent. `V3`, the reference SDK's
-default, is one `broadcast_transaction` call signed over the protohash of
-the partial transaction; the final transaction the operators answer with is
-checked to be the one signed, and its protohash is returned. `V2` keeps the
-older `start_transaction` / `commit_transaction` flow while the operators
-accept it.
-
 ### `ExpectedWithdrawBondSats` / `ExpectedWithdrawRelativeBlockLocktime`
 
 - Type: `ulong`
 - Defaults: `10_000` / `1_000` (the reference SDK's)
 
-Every token output carries these; a V3 transaction sets them itself, and a
-V2 final transaction with other values is refused before the wallet signs
-it.
+The wallet sets these on every token output it creates; the operators
+refuse other values than their network's. Token transactions
+(`TransferTokensAsync`, `MintTokensAsync`, `BurnTokensAsync`,
+`CreateTokenAsync`) are sent as V3, the only version the reference SDK
+sends: one `broadcast_transaction` call signed over the protohash of the
+partial transaction. The final transaction the operators answer with is
+checked to be the one signed, and its protohash is returned.
 
 ## Static helpers
 

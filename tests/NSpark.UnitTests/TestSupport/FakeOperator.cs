@@ -48,7 +48,7 @@ internal sealed class FakeOperatorState
     /// <summary>What <c>broadcast_transaction</c> does with a V3 transaction.</summary>
     internal enum Broadcast
     {
-        /// <summary>Refuses it, as <c>start_transaction</c> does.</summary>
+        /// <summary>Refuses it.</summary>
         Refuse,
 
         /// <summary>
@@ -72,7 +72,6 @@ internal sealed class FakeOperatorState
     private readonly List<OutputWithPreviousTransactionData> _tokenOutputs = [];
     private readonly List<int> _metadataRequestSizes = [];
     private readonly List<IReadOnlyList<string>> _startedSpends = [];
-    private readonly List<(TokenTransaction Transaction, string? IdempotencyKey)> _startedTransactions = [];
     private readonly List<(BroadcastTransactionRequest Request, string? IdempotencyKey)> _broadcasts = [];
     private readonly List<(long Limit, long Offset)> _nodePages = [];
     private readonly List<(long Limit, long Offset)> _unusedAddressPages = [];
@@ -142,9 +141,6 @@ internal sealed class FakeOperatorState
 
     /// <summary>The outputs (<see cref="TokenOutputLocks.Key"/>) each token transaction spends, in order.</summary>
     public IReadOnlyList<IReadOnlyList<string>> StartedSpends => Snapshot(_startedSpends);
-
-    /// <summary>The partial transaction and <c>x-idempotency-key</c> of each V2 <c>start_transaction</c>.</summary>
-    public IReadOnlyList<(TokenTransaction Transaction, string? IdempotencyKey)> StartedTransactions => Snapshot(_startedTransactions);
 
     /// <summary>Each <c>broadcast_transaction</c> request and its <c>x-idempotency-key</c>, in order.</summary>
     public IReadOnlyList<(BroadcastTransactionRequest Request, string? IdempotencyKey)> Broadcasts => Snapshot(_broadcasts);
@@ -379,15 +375,6 @@ internal sealed class FakeOperatorState
         lock (_gate)
         {
             _metadataRequestSizes.Add(size);
-        }
-    }
-
-    internal void RecordStart(TokenTransaction transaction, string? idempotencyKey)
-    {
-        lock (_gate)
-        {
-            _startedSpends.Add(Spends(transaction.TransferInput));
-            _startedTransactions.Add((transaction, idempotencyKey));
         }
     }
 
@@ -672,9 +659,6 @@ internal sealed class FakeOperatorHandler : HttpMessageHandler
                 return Ok(response);
             }
 
-            case "start_transaction":
-                _state.RecordStart(StartTransactionRequest.Parser.ParseFrom(payload).PartialTokenTransaction, idempotencyKey);
-                return Error(StartRefusal);
             case "broadcast_transaction":
             {
                 var request = BroadcastTransactionRequest.Parser.ParseFrom(payload);
@@ -897,24 +881,29 @@ internal static class FakeOperator
 
     internal const string Mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-    internal static SparkOptions Options(TokenTransactionVersion tokenTransactionVersion = TokenTransactionVersion.V3) => new()
+    internal static SparkOptions Options() => new()
     {
         Network = SparkNetwork.Regtest,
         SigningOperators = [new SigningOperatorConfig(Address, Identifier, IdentityPublicKeyHex)],
         SspUrl = "https://ssp.invalid/graphql",
         SspIdentityPublicKeyHex = SspIdentityPublicKeyHex,
         SigningThreshold = 1,
-        TokenTransactionVersion = tokenTransactionVersion,
     };
 
-    /// <summary>A connection whose operator is <paramref name="state"/>'s stand-in and whose SSP is unreachable.</summary>
+    /// <summary>
+    /// A connection whose operator is <paramref name="state"/>'s stand-in and whose SSP is
+    /// unreachable. <paramref name="configure"/> may change its options, as by adding operators:
+    /// the stand-in answers at every address.
+    /// </summary>
     internal static SparkConnection Connect(
         FakeOperatorState state,
-        TokenTransactionVersion tokenTransactionVersion = TokenTransactionVersion.V3,
-        HttpMessageHandler? ssp = null)
+        HttpMessageHandler? ssp = null,
+        Action<SparkOptions>? configure = null)
     {
+        var options = Options();
+        configure?.Invoke(options);
         return new SparkConnection(
-            Microsoft.Extensions.Options.Options.Create(Options(tokenTransactionVersion)),
+            Microsoft.Extensions.Options.Options.Create(options),
             new HttpClient(ssp ?? new UnreachableSspHandler()),
             NullLoggerFactory.Instance,
             new FakeOperatorHandler(state));
@@ -924,9 +913,10 @@ internal static class FakeOperator
     internal static async Task<T> RunAsync<T>(
         FakeOperatorState state,
         Func<SparkWallet, Task<T>> body,
-        TokenTransactionVersion tokenTransactionVersion = TokenTransactionVersion.V3)
+        HttpMessageHandler? ssp = null,
+        Action<SparkOptions>? configure = null)
     {
-        using var connection = Connect(state, tokenTransactionVersion);
+        using var connection = Connect(state, ssp, configure);
         var wallet = await connection.CreateWalletAsync(Mnemonic, account: 0);
         return await body(wallet);
     }
@@ -935,7 +925,8 @@ internal static class FakeOperator
     internal static Task RunAsync(
         FakeOperatorState state,
         Func<SparkWallet, Task> body,
-        TokenTransactionVersion tokenTransactionVersion = TokenTransactionVersion.V3) =>
+        HttpMessageHandler? ssp = null,
+        Action<SparkOptions>? configure = null) =>
         RunAsync(
             state,
             async wallet =>
@@ -943,5 +934,6 @@ internal static class FakeOperator
                 await body(wallet);
                 return true;
             },
-            tokenTransactionVersion);
+            ssp,
+            configure);
 }

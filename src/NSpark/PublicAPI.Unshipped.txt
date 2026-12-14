@@ -762,16 +762,11 @@ NSpark.SparkOptions.SspIdentityPublicKeyHex.get -> string?
 NSpark.SparkOptions.SspIdentityPublicKeyHex.set -> void
 NSpark.SparkOptions.SspUrl.get -> string!
 NSpark.SparkOptions.SspUrl.set -> void
-NSpark.SparkOptions.TokenTransactionVersion.get -> NSpark.TokenTransactionVersion
-NSpark.SparkOptions.TokenTransactionVersion.set -> void
 NSpark.SparkWallet
 NSpark.SparkWallet.DepositPublicKey.get -> byte[]!
 NSpark.SparkWallet.GetSparkAddress() -> string!
 NSpark.SparkWallet.IdentityPublicKey.get -> byte[]!
 NSpark.SparkWallet.IdentityPublicKeyHex.get -> string!
-NSpark.TokenTransactionVersion
-NSpark.TokenTransactionVersion.V2 = 1 -> NSpark.TokenTransactionVersion
-NSpark.TokenTransactionVersion.V3 = 0 -> NSpark.TokenTransactionVersion
 abstract NSpark.Models.SparkEvent.<Clone>$() -> NSpark.Models.SparkEvent!
 const NSpark.Connection.SparkResiliencePolicies.DefaultMaxRetries = 3 -> int
 const NSpark.Diagnostics.SparkActivitySource.Name = "NSpark" -> string!

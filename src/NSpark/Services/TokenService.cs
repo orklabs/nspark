@@ -16,11 +16,10 @@ namespace NSpark.Services;
 /// tokens (LRC-20-style fungible assets settled on Spark).
 /// </summary>
 /// <remarks>
-/// Token transactions use the operators' V3 format by default, as the reference SDK does: one
-/// <c>broadcast_transaction</c> call, signed over the protohash of the partial transaction.
-/// <see cref="SparkOptions.TokenTransactionVersion"/> set to
-/// <see cref="TokenTransactionVersion.V2"/> keeps the older two-step flow while the operators
-/// accept it.
+/// Token transactions use the operators' V3 format, as the reference SDK does: one
+/// <c>broadcast_transaction</c> call, signed over the protohash of the partial transaction. The
+/// older V2 flow (<c>start_transaction</c>, <c>commit_transaction</c>) left the reference SDK in
+/// 0.13.0 and the operators in 0.14.0.
 /// </remarks>
 public static class TokenService
 {
@@ -146,7 +145,7 @@ public static class TokenService
 
     /// <summary>
     /// Transfer tokens to a receiver identified by their Spark address. Returns the transaction
-    /// hash (hex): the final transaction's protohash for V3, its V2 hash otherwise.
+    /// hash (hex): the final transaction's protohash.
     /// </summary>
     /// <param name="wallet">The sending wallet.</param>
     /// <param name="bech32mTokenIdentifier">Bech32m token id (e.g. <c>"btkn1..."</c>).</param>
@@ -554,7 +553,7 @@ public static class TokenService
     }
 
     /// <summary>A transfer spending <paramref name="spent"/>, in vout order, to <paramref name="outputs"/>.</summary>
-    internal static TokenTransactionDraft TransferDraft(
+    internal static PartialTokenTransaction TransferDraft(
         SparkWallet wallet,
         IReadOnlyList<OutputWithPreviousTransactionData> spent,
         IReadOnlyList<TokenOutputSpec> outputs)
@@ -582,91 +581,50 @@ public static class TokenService
         public static DraftInputs Create(TokenCreateInput input) => new(null, null, input);
     }
 
-    private static TokenTransactionDraft Draft(SparkWallet wallet, DraftInputs inputs, IReadOnlyList<TokenOutputSpec> outputs)
+    private static PartialTokenTransaction Draft(SparkWallet wallet, DraftInputs inputs, IReadOnlyList<TokenOutputSpec> outputs)
     {
         var options = wallet.Options;
-        var operatorKeys = CollectOperatorIdentityPublicKeys(wallet);
-        switch (options.TokenTransactionVersion)
+        var metadata = new TokenTransactionMetadata
         {
-            case TokenTransactionVersion.V2:
-            {
-                var tx = new TokenTransaction
-                {
-                    Version = 2,
-                    Network = options.ProtoNetwork(),
-                    ClientCreatedTimestamp = CurrentTimestamp(wallet),
-                };
-                if (inputs.TransferInput is not null)
-                {
-                    tx.TransferInput = inputs.TransferInput;
-                }
-                else if (inputs.MintInput is not null)
-                {
-                    tx.MintInput = inputs.MintInput;
-                }
-                else
-                {
-                    tx.CreateInput = inputs.CreateInput;
-                }
+            Network = options.ProtoNetwork(),
+            ClientCreatedTimestamp = CurrentTimestamp(wallet),
+            ValidityDurationSeconds = TokenValidityDurationSeconds,
+        };
+        // Strictly ascending, as the operators require of V3 transactions.
+        metadata.SparkOperatorIdentityPublicKeys.AddRange(CollectOperatorIdentityPublicKeys(wallet).Select(ByteString.CopyFrom));
 
-                // The coordinator adds the withdraw bond and locktime to V2 outputs.
-                foreach (var spec in outputs)
-                {
-                    tx.TokenOutputs.Add(new TokenOutput
-                    {
-                        OwnerPublicKey = ByteString.CopyFrom(spec.Owner),
-                        TokenIdentifier = ByteString.CopyFrom(spec.TokenIdentifier),
-                        TokenAmount = EncodeUInt128(spec.Amount),
-                    });
-                }
-                tx.SparkOperatorIdentityPublicKeys.AddRange(operatorKeys.Select(ByteString.CopyFrom));
-                return new TokenTransactionDraft.V2(tx);
-            }
-            default:
-            {
-                var metadata = new TokenTransactionMetadata
-                {
-                    Network = options.ProtoNetwork(),
-                    ClientCreatedTimestamp = CurrentTimestamp(wallet),
-                    ValidityDurationSeconds = TokenValidityDurationSeconds,
-                };
-                // Strictly ascending, as the operators require of V3 transactions.
-                metadata.SparkOperatorIdentityPublicKeys.AddRange(operatorKeys.Select(ByteString.CopyFrom));
-
-                var partial = new PartialTokenTransaction
-                {
-                    Version = 3,
-                    TokenTransactionMetadata = metadata,
-                };
-                if (inputs.TransferInput is not null)
-                {
-                    partial.TransferInput = inputs.TransferInput;
-                }
-                else if (inputs.MintInput is not null)
-                {
-                    partial.MintInput = inputs.MintInput;
-                }
-                else
-                {
-                    partial.CreateInput = inputs.CreateInput;
-                }
-
-                // V3 outputs carry the withdraw bond and locktime, which must equal the network's.
-                foreach (var spec in outputs)
-                {
-                    partial.PartialTokenOutputs.Add(new PartialTokenOutput
-                    {
-                        OwnerPublicKey = ByteString.CopyFrom(spec.Owner),
-                        WithdrawBondSats = options.ExpectedWithdrawBondSats,
-                        WithdrawRelativeBlockLocktime = options.ExpectedWithdrawRelativeBlockLocktime,
-                        TokenIdentifier = ByteString.CopyFrom(spec.TokenIdentifier),
-                        TokenAmount = EncodeUInt128(spec.Amount),
-                    });
-                }
-
-                return new TokenTransactionDraft.V3(partial);
-            }
+        var partial = new PartialTokenTransaction
+        {
+            Version = 3,
+            TokenTransactionMetadata = metadata,
+        };
+        if (inputs.TransferInput is not null)
+        {
+            partial.TransferInput = inputs.TransferInput;
         }
+        else if (inputs.MintInput is not null)
+        {
+            partial.MintInput = inputs.MintInput;
+        }
+        else
+        {
+            partial.CreateInput = inputs.CreateInput;
+        }
+
+        // V3 outputs carry the withdraw bond and locktime, which must equal the network's.
+        foreach (var spec in outputs)
+        {
+            partial.PartialTokenOutputs.Add(new PartialTokenOutput
+            {
+                OwnerPublicKey = ByteString.CopyFrom(spec.Owner),
+                WithdrawBondSats = options.ExpectedWithdrawBondSats,
+                WithdrawRelativeBlockLocktime = options.ExpectedWithdrawRelativeBlockLocktime,
+                TokenIdentifier = ByteString.CopyFrom(spec.TokenIdentifier),
+                TokenAmount = EncodeUInt128(spec.Amount),
+            });
+        }
+
+        return partial;
     }
 
     // ───────────────────────────────── Sending ─────────────────────────────────
@@ -678,7 +636,7 @@ public static class TokenService
     /// </summary>
     private static async Task<(string TransactionHashHex, byte[]? TokenIdentifier)> SendTokenTransactionAsync(
         SparkWallet wallet,
-        TokenTransactionDraft draft,
+        PartialTokenTransaction draft,
         IReadOnlyList<OutputWithPreviousTransactionData> spentOutputs,
         string? idempotencyKey,
         CancellationToken ct)
@@ -687,17 +645,7 @@ public static class TokenService
             .OrderBy(o => o.PreviousTransactionVout)
             .Select(o => o.Output.OwnerPublicKey.ToByteArray())
             .ToList();
-        return draft switch
-        {
-            TokenTransactionDraft.V2 v2 => await BroadcastTokenTransactionV2Async(
-                wallet,
-                v2.Transaction,
-                v2.Transaction.TokenInputsCase == TokenTransaction.TokenInputsOneofCase.TransferInput ? owners : null,
-                idempotencyKey,
-                ct).ConfigureAwait(false),
-            TokenTransactionDraft.V3 v3 => await BroadcastTokenTransactionV3Async(wallet, v3.Partial, owners, idempotencyKey, ct).ConfigureAwait(false),
-            _ => throw new InvalidOperationException("Unknown token transaction draft."),
-        };
+        return await BroadcastTokenTransactionV3Async(wallet, draft, owners, idempotencyKey, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -783,185 +731,6 @@ public static class TokenService
         }
 
         return signatures;
-    }
-
-    /// <summary>V2: <c>start_transaction</c>, checked, then <c>commit_transaction</c>.</summary>
-    private static async Task<(string TransactionHashHex, byte[]? TokenIdentifier)>
-        BroadcastTokenTransactionV2Async(
-            SparkWallet wallet,
-            TokenTransaction tx,
-            IReadOnlyList<byte[]>? signingPublicKeys,
-            string? idempotencyKey,
-            CancellationToken ct)
-    {
-        var client = wallet.GetTokenClient(wallet.CoordinatorAddress);
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-        var startHeaders = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-        if (idempotencyKey is { Length: > 0 })
-        {
-            startHeaders.Add(RenewalService.IdempotencyKeyHeader, idempotencyKey);
-        }
-
-        // Phase 1: sign the partial hash, send start_transaction.
-        var partialHash = TokenHashing.HashTokenTransactionV2(tx, partialHash: true);
-        var ownerSignatures = await BuildOwnerSignaturesAsync(wallet, tx, partialHash, signingPublicKeys, ct).ConfigureAwait(false);
-
-        var startRequest = new StartTransactionRequest
-        {
-            IdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
-            PartialTokenTransaction = tx,
-            ValidityDurationSeconds = 60,
-        };
-        startRequest.PartialTokenTransactionOwnerSignatures.AddRange(ownerSignatures);
-
-        var startResponse = await client.start_transactionAsync(
-            startRequest, startHeaders, cancellationToken: ct).ConfigureAwait(false);
-
-        var finalTx = startResponse.FinalTokenTransaction
-            ?? throw new SparkUntrustedResponseException("token.broadcast", "Missing final token transaction in the start response.");
-
-        // The coordinator may only add server-set fields; anything else is refused before the
-        // wallet signs the final hash for each operator (reference SDK: validateTokenTransaction).
-        var options = wallet.Options;
-        TokenTransactionValidator.Validate(
-            finalTx,
-            tx,
-            startResponse.KeyshareInfo,
-            new TokenTransactionValidator.Expectations(
-                CollectOperatorIdentityPublicKeys(wallet),
-                options.SigningOperators.Select(o => o.Identifier).ToHashSet(StringComparer.Ordinal),
-                options.EffectiveSigningThreshold,
-                options.ExpectedWithdrawBondSats,
-                options.ExpectedWithdrawRelativeBlockLocktime));
-
-        // Phase 2: hash the final tx, build per-operator signatures, commit.
-        var finalHash = TokenHashing.HashTokenTransactionV2(finalTx, partialHash: false);
-        var operatorSignatures = await BuildOperatorSignaturesAsync(wallet, finalTx, finalHash, ct).ConfigureAwait(false);
-
-        var commitRequest = new CommitTransactionRequest
-        {
-            FinalTokenTransaction = finalTx,
-            FinalTokenTransactionHash = ByteString.CopyFrom(finalHash),
-            OwnerIdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
-        };
-        commitRequest.InputTtxoSignaturesPerOperator.AddRange(operatorSignatures);
-
-        var commitResponse = await client.commit_transactionAsync(
-            commitRequest, headers, cancellationToken: ct).ConfigureAwait(false);
-
-        byte[]? tokenId = commitResponse.HasTokenIdentifier ? commitResponse.TokenIdentifier.ToByteArray() : null;
-        return (Convert.ToHexString(finalHash).ToLowerInvariant(), tokenId);
-    }
-
-    // ───────────────────────────────── Owner / operator signatures (V2) ─────────────────────────────────
-
-    private static async Task<List<SignatureWithIndex>> BuildOwnerSignaturesAsync(
-        SparkWallet wallet,
-        TokenTransaction tx,
-        byte[] hash,
-        IReadOnlyList<byte[]>? signingPublicKeys,
-        CancellationToken ct)
-    {
-        var signatures = new List<SignatureWithIndex>();
-
-        switch (tx.TokenInputsCase)
-        {
-            case TokenTransaction.TokenInputsOneofCase.MintInput:
-            case TokenTransaction.TokenInputsOneofCase.CreateInput:
-                {
-                    var sig = await wallet.Signer.SignWithIdentityKeyAsync(hash, ct).ConfigureAwait(false);
-                    signatures.Add(new SignatureWithIndex
-                    {
-                        Signature = ByteString.CopyFrom(sig),
-                        InputIndex = 0,
-                    });
-                    break;
-                }
-            case TokenTransaction.TokenInputsOneofCase.TransferInput:
-                {
-                    if (signingPublicKeys is null)
-                    {
-                        throw new SparkConfigurationException(
-                            "token.sign",
-                            "Missing signing public keys for transfer transaction.");
-                    }
-                    var identityKey = wallet.IdentityPublicKey;
-                    for (int i = 0; i < signingPublicKeys.Count; i++)
-                    {
-                        if (!signingPublicKeys[i].AsSpan().SequenceEqual(identityKey))
-                        {
-                            throw new SparkConfigurationException(
-                                "token.sign",
-                                $"Cannot sign token input with unknown key (hex: {Convert.ToHexString(signingPublicKeys[i]).ToLowerInvariant()}).");
-                        }
-                        var sig = await wallet.Signer.SignWithIdentityKeyAsync(hash, ct).ConfigureAwait(false);
-                        signatures.Add(new SignatureWithIndex
-                        {
-                            Signature = ByteString.CopyFrom(sig),
-                            InputIndex = (uint)i,
-                        });
-                    }
-                    break;
-                }
-            default:
-                throw new SparkConfigurationException("token.sign", "Unknown token input type.");
-        }
-
-        return signatures;
-    }
-
-    private static async Task<List<InputTtxoSignaturesPerOperator>> BuildOperatorSignaturesAsync(
-        SparkWallet wallet,
-        TokenTransaction tx,
-        byte[] finalHash,
-        CancellationToken ct)
-    {
-        var result = new List<InputTtxoSignaturesPerOperator>();
-        foreach (var operatorPubKey in CollectOperatorIdentityPublicKeys(wallet))
-        {
-            var payloadHash = TokenHashing.HashOperatorSpecificPayload(finalHash, operatorPubKey);
-            var ttxoSignatures = new List<SignatureWithIndex>();
-
-            switch (tx.TokenInputsCase)
-            {
-                case TokenTransaction.TokenInputsOneofCase.MintInput:
-                case TokenTransaction.TokenInputsOneofCase.CreateInput:
-                    {
-                        var sig = await wallet.Signer.SignWithIdentityKeyAsync(payloadHash, ct).ConfigureAwait(false);
-                        ttxoSignatures.Add(new SignatureWithIndex
-                        {
-                            Signature = ByteString.CopyFrom(sig),
-                            InputIndex = 0,
-                        });
-                        break;
-                    }
-                case TokenTransaction.TokenInputsOneofCase.TransferInput:
-                    {
-                        var inputs = tx.TransferInput.OutputsToSpend;
-                        for (int i = 0; i < inputs.Count; i++)
-                        {
-                            var sig = await wallet.Signer.SignWithIdentityKeyAsync(payloadHash, ct).ConfigureAwait(false);
-                            ttxoSignatures.Add(new SignatureWithIndex
-                            {
-                                Signature = ByteString.CopyFrom(sig),
-                                InputIndex = (uint)i,
-                            });
-                        }
-                        break;
-                    }
-                default:
-                    throw new SparkConfigurationException("token.sign", "Unknown token input type.");
-            }
-
-            var perOp = new InputTtxoSignaturesPerOperator
-            {
-                OperatorIdentityPublicKey = ByteString.CopyFrom(operatorPubKey),
-            };
-            perOp.TtxoSignatures.AddRange(ttxoSignatures);
-            result.Add(perOp);
-        }
-
-        return result;
     }
 
     // ───────────────────────────────── Operator keys and time ─────────────────────────────────
