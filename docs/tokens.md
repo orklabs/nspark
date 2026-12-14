@@ -37,6 +37,42 @@ var records = await wallet.QueryTokenTransactionsByHashAsync(["9f3c…"]);
 
 A `SparkReadonlyClient` reads the same history, but needs an explicit filter.
 
+## Several receivers in one transaction
+
+```csharp
+var result = await wallet.BatchTransferTokensAsync([
+    new TokenTransferOutput("btkn1…", 100, "spark1…alice"),
+    new TokenTransferOutput("btkn1…", 250, "spark1…bob"),
+    new TokenTransferOutput("btkn1…other", 5, "spark1…alice"),
+]);
+```
+
+One token transaction carries every output, for one token or several. The outputs to spend
+are all selected in one pass under one lock. If one token is short, the call fails before
+anything is locked or signed. `strategy` picks which outputs to spend first (`SmallFirst` by
+default).
+
+## Merging outputs
+
+Every receive adds an output, and a transaction can spend only so many. Merge them:
+
+```csharp
+var merged = await wallet.OptimizeTokenOutputsAsync(threshold: 50, maxOutputs: 300);
+// null: no token is held in more than 50 spendable outputs
+```
+
+`OptimizeTokenOutputsAsync` merges the outputs of every token the wallet holds in more than
+`threshold` outputs. Each such token ends up with one output, and all of them go into one
+transaction that spends at most `maxOutputs` outputs (2 to 500), smallest first. The result
+names the tokens merged. To merge what one transaction could not, call it again. The defaults are the reference SDK's. The reference SDK runs this in
+the background on a schedule; NSpark merges only when asked, and throws where the reference
+SDK would only log.
+
+## Token L1 address
+
+`GetTokenL1Address()` returns the P2WPKH address of the identity key, which is where the
+reference SDK expects L1 token activity for this wallet. It is computed locally.
+
 ## Freezing a holder's outputs (issuers)
 
 The issuer of a token created as freezable can freeze a holder's outputs of it, and release

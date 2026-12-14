@@ -120,3 +120,15 @@ public sealed record TokenTransactionPage(
     IReadOnlyList<TokenTransactionRecord> Transactions,
     string? NextCursor,
     string? PreviousCursor);
+
+/// <summary>One payment of a batch token transfer.</summary>
+/// <param name="TokenIdentifier">The token (<c>btkn1…</c>).</param>
+/// <param name="Amount">How much, in base units.</param>
+/// <param name="ReceiverSparkAddress">Who it pays.</param>
+public sealed record TokenTransferOutput(string TokenIdentifier, UInt128 Amount, string ReceiverSparkAddress);
+
+/// <summary>A consolidation of a wallet's token outputs into one output per token.</summary>
+/// <param name="TransactionHash">The consolidating transaction's hash (hex).</param>
+/// <param name="OutputsSpent">How many outputs it spent.</param>
+/// <param name="TokenIdentifiers">The tokens it consolidated (<c>btkn1…</c>).</param>
+public sealed record TokenOutputConsolidation(string TransactionHash, int OutputsSpent, IReadOnlyList<string> TokenIdentifiers);

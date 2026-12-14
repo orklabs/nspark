@@ -106,6 +106,12 @@ operator stand-in and, where no funds move, against mainnet:
 
   Each V3 record is checked against its transaction hash; the reference SDK does not check
   history. Operators list the oldest first and cap a page at 100.
+- **Token transfers and outputs.**
+  - `BatchTransferTokensAsync(outputs, strategy)` sends one or more tokens to several receivers
+    in one transaction.
+  - `OptimizeTokenOutputsAsync(threshold, maxOutputs)` merges a token's outputs once the wallet
+    holds more than `threshold` of them.
+  - `GetTokenL1Address()` returns the P2WPKH address of the identity key.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key

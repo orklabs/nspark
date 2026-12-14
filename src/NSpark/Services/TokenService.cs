@@ -27,6 +27,12 @@ public static class TokenService
     private const uint QueryTokenOutputsPageSize = 100;
     private const int MaxTokenOutputsPerTx = 500;
 
+    /// <summary>The reference SDK's default <c>tokenOptimizationOptions.minOutputsThreshold</c>.</summary>
+    public const int DefaultConsolidationThreshold = 50;
+
+    /// <summary>The reference SDK's default <c>tokenOptimizationOptions.maxOutputsToOptimize</c>.</summary>
+    public const int DefaultMaxOutputsToConsolidate = 300;
+
     /// <summary>Token identifiers per metadata query: the operators' <c>MaxTokenMetadataFilterValues</c>.</summary>
     internal const int TokenMetadataBatchSize = 500;
 
@@ -242,6 +248,163 @@ public static class TokenService
         var receiverOutput = new TokenOutputSpec(request.ReceiverIdentityPublicKey, request.TokenIdentifier, request.Amount);
         var draft = TransferDraft(wallet, selected, TransferOutputs(selected, [receiverOutput], wallet.IdentityPublicKey));
         return new TokenTransferAttempts.Attempt(request, draft, selected);
+    }
+
+    /// <summary>
+    /// Pay several receivers, in one token or several, in one token transaction, with change back
+    /// to the wallet for each token, as the reference SDK's <c>batchTransferTokens</c>.
+    /// </summary>
+    /// <param name="wallet">The paying wallet.</param>
+    /// <param name="outputs">The payments: token, amount and receiver's Spark address each.</param>
+    /// <param name="strategy">How to pick the outputs that pay for each token.</param>
+    /// <param name="ct">Cancels the request.</param>
+    /// <returns>The transaction's hash.</returns>
+    /// <exception cref="ArgumentException">No payment, or a payment of 0, or a token's payments add up to more than 128 bits hold.</exception>
+    /// <exception cref="SparkConfigurationException">
+    /// A token identifier or receiver that is not one on the wallet's network (a Spark invoice is
+    /// refused); the wallet holds too little of a token; or paying would spend more than 500
+    /// outputs.
+    /// </exception>
+    public static async Task<TokenTransferResult> BatchTransferTokensAsync(
+        this SparkWallet wallet,
+        IEnumerable<TokenTransferOutput> outputs,
+        TokenSelectionStrategy strategy = TokenSelectionStrategy.SmallFirst,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentNullException.ThrowIfNull(outputs);
+        var network = wallet.Options.Network;
+        var specs = new List<TokenOutputSpec>();
+        var totals = new Dictionary<ByteString, UInt128>();
+        var names = new Dictionary<ByteString, string>();
+        var order = new List<ByteString>();
+        foreach (var payment in outputs)
+        {
+            if (payment is null)
+            {
+                throw new ArgumentException("A payment is null.", nameof(outputs));
+            }
+
+            if (payment.Amount == UInt128.Zero)
+            {
+                throw new ArgumentException("Every payment must be positive.", nameof(outputs));
+            }
+
+            var raw = TokenIdentifier.Decode(payment.TokenIdentifier, network).RawIdentifier;
+            var receiver = SparkAddress.Decode(payment.ReceiverSparkAddress, network);
+            var token = ByteString.CopyFrom(raw);
+            if (!totals.TryGetValue(token, out var total))
+            {
+                order.Add(token);
+                names[token] = payment.TokenIdentifier;
+                total = UInt128.Zero;
+            }
+
+            try
+            {
+                totals[token] = checked(total + payment.Amount);
+            }
+            catch (OverflowException)
+            {
+                throw new ArgumentException($"The payments of {payment.TokenIdentifier} add up to more than 128 bits hold.", nameof(outputs));
+            }
+
+            specs.Add(new TokenOutputSpec(receiver, raw, payment.Amount));
+        }
+
+        if (specs.Count == 0)
+        {
+            throw new ArgumentException("Name at least one payment.", nameof(outputs));
+        }
+
+        var available = await FetchTokenOutputsAsync(wallet, order, ct).ConfigureAwait(false);
+
+        // Every token is picked in one acquisition, so a token the wallet holds too little of
+        // leaves no other token's outputs locked.
+        var selected = wallet.TokenOutputLocks.Acquire(available, spendable =>
+        {
+            var picked = new List<OutputWithPreviousTransactionData>();
+            foreach (var token in order)
+            {
+                try
+                {
+                    picked.AddRange(SelectTokenOutputs(spendable.Where(o => o.Output.TokenIdentifier == token).ToList(), totals[token], strategy));
+                }
+                catch (SparkConfigurationException ex)
+                {
+                    throw new SparkConfigurationException("token.transfer", $"{names[token]}: {ex.Message}", ex);
+                }
+            }
+
+            return picked.Count <= MaxTokenOutputsPerTx
+                ? picked
+                : throw new SparkConfigurationException(
+                    "token.transfer",
+                    $"The payments would spend {picked.Count} outputs, more than the {MaxTokenOutputsPerTx} one transaction may spend.");
+        });
+
+        var draft = TransferDraft(wallet, selected, TransferOutputs(selected, specs, wallet.IdentityPublicKey));
+        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
+        return new TokenTransferResult(hash);
+    }
+
+    /// <summary>
+    /// Consolidate the outputs of every token the wallet holds in more than
+    /// <paramref name="threshold"/> outputs into one output per token, in one transaction that
+    /// spends at most <paramref name="maxOutputs"/> outputs, smallest first, as the reference SDK's
+    /// <c>optimizeTokenOutputs</c>. Call it again to consolidate what one transaction could not.
+    /// </summary>
+    /// <param name="wallet">The wallet.</param>
+    /// <param name="threshold">How many spendable outputs of a token it takes for the token to be consolidated: more than this.</param>
+    /// <param name="maxOutputs">The most outputs the transaction spends, 2 to 500.</param>
+    /// <param name="ct">Cancels the request.</param>
+    /// <returns>The consolidation, or <c>null</c> when no token has more than <paramref name="threshold"/> spendable outputs.</returns>
+    public static async Task<TokenOutputConsolidation?> OptimizeTokenOutputsAsync(
+        this SparkWallet wallet,
+        int threshold = DefaultConsolidationThreshold,
+        int maxOutputs = DefaultMaxOutputsToConsolidate,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentOutOfRangeException.ThrowIfLessThan(threshold, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxOutputs, 2);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxOutputs, MaxTokenOutputsPerTx);
+
+        var available = await FetchTokenOutputsAsync(wallet, null, ct).ConfigureAwait(false);
+        var selected = wallet.TokenOutputLocks.Acquire(available, spendable =>
+        {
+            var picked = new List<OutputWithPreviousTransactionData>();
+            foreach (var token in spendable.GroupBy(o => o.Output.TokenIdentifier).Where(g => g.Count() > threshold))
+            {
+                var room = maxOutputs - picked.Count;
+                if (room < 2)
+                {
+                    break;
+                }
+
+                picked.AddRange(token.OrderBy(o => DecodeUInt128(o.Output.TokenAmount)).Take(room));
+            }
+
+            return picked;
+        });
+        if (selected.Count == 0)
+        {
+            return null;
+        }
+
+        var consolidated = selected
+            .GroupBy(o => o.Output.TokenIdentifier)
+            .Select(g => new TokenOutputSpec(
+                wallet.IdentityPublicKey,
+                g.Key.ToByteArray(),
+                g.Aggregate(UInt128.Zero, (sum, o) => checked(sum + DecodeUInt128(o.Output.TokenAmount)))))
+            .ToList();
+        var draft = TransferDraft(wallet, selected, consolidated);
+        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
+        return new TokenOutputConsolidation(
+            hash,
+            selected.Count,
+            consolidated.Select(c => TokenIdentifier.Encode(c.TokenIdentifier, wallet.Options.Network)).ToList());
     }
 
     /// <summary>

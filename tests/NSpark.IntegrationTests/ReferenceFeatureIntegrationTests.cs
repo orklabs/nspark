@@ -28,6 +28,8 @@ public class ReferenceFeatureIntegrationTests
 
     private const string MovesTokens = "Creates, mints and moves a test token between test wallets A and B";
 
+    private const string MovesNspk = "Moves NSPK from test wallet A to B and C, and back";
+
     private SparkConnection _client = null!;
 
     [OneTimeSetUp]
@@ -375,6 +377,85 @@ public class ReferenceFeatureIntegrationTests
         Assert.That(newest.NextCursor, Is.Null, "nothing is newer");
 
         Assert.That(await wallet.QueryTokenTransactionsByHashAsync([new string('0', 64)], ct), Is.Empty);
+        var l1 = wallet.GetTokenL1Address();
+        TestContext.Out.WriteLine($"token L1 address {l1}");
+        Assert.That(l1, Does.StartWith("bc1q"));
+    }
+
+    [Test, Explicit(MovesNspk)]
+    [CancelAfter(600_000)]
+    public async Task A_batch_transfer_pays_several_receivers_in_one_transaction_that_reads_back_by_its_hash(CancellationToken ct)
+    {
+        var token = await NspkAsync(ct);
+        var sender = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var b = await _client.CreateWalletAsync(TestSecrets.MnemonicB);
+        var c = await _client.CreateWalletAsync(TestSecrets.MnemonicC);
+        if (await TokenBalanceAsync(sender, token, ct) < 3)
+        {
+            await sender.MintTokensAsync(token, 3, ct);
+        }
+
+        var bBefore = await TokenBalanceAsync(b, token, ct);
+        var cBefore = await TokenBalanceAsync(c, token, ct);
+        var sent = await sender.BatchTransferTokensAsync([new(token, 1, b.GetSparkAddress()), new(token, 2, c.GetSparkAddress())], ct: ct);
+        TestContext.Out.WriteLine($"sent {sent.TransactionHash}");
+        try
+        {
+            var record = (await sender.QueryTokenTransactionsByHashAsync([sent.TransactionHash], ct)).Single();
+            TestContext.Out.WriteLine($"{record.State}: {string.Join(", ", record.Outputs.Select(o => $"{o.OwnerPublicKeyHex[..8]} {o.Amount}"))}");
+            Assert.That(record.Outputs.Take(2).Select(o => (o.OwnerPublicKeyHex, o.Amount)), Is.EqualTo(new[]
+            {
+                (b.IdentityPublicKeyHex, (UInt128)1),
+                (c.IdentityPublicKeyHex, (UInt128)2),
+            }));
+            await WaitForAsync(
+                async () => await TokenBalanceAsync(b, token, ct) >= bBefore + 1 && await TokenBalanceAsync(c, token, ct) >= cBefore + 2,
+                "both receivers to hold their share",
+                ct);
+        }
+        finally
+        {
+            await b.TransferTokensAsync(token, 1, sender.GetSparkAddress(), ct: CancellationToken.None);
+            await c.TransferTokensAsync(token, 2, sender.GetSparkAddress(), ct: CancellationToken.None);
+        }
+    }
+
+    [Test, Explicit(MovesNspk)]
+    [CancelAfter(600_000)]
+    public async Task Consolidation_merges_a_wallets_outputs_of_a_token_into_one_and_keeps_its_balance(CancellationToken ct)
+    {
+        var token = await NspkAsync(ct);
+        var sender = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var holder = await _client.CreateWalletAsync(TestSecrets.MnemonicB);
+        if (await TokenBalanceAsync(sender, token, ct) < 2)
+        {
+            await sender.MintTokensAsync(token, 2, ct);
+        }
+
+        var before = await TokenBalanceAsync(holder, token, ct);
+        await sender.TransferTokensAsync(token, 1, holder.GetSparkAddress(), ct: ct);
+        await sender.TransferTokensAsync(token, 1, holder.GetSparkAddress(), ct: ct);
+        await WaitForAsync(async () => await TokenBalanceAsync(holder, token, ct) >= before + 2, "the holder to see both outputs", ct);
+        try
+        {
+            var outputs = (await holder.GetTokenOutputsAsync(token, ct)).Count;
+            TestContext.Out.WriteLine($"{outputs} output(s) of {token}");
+            Assert.That(outputs, Is.GreaterThanOrEqualTo(2));
+
+            var consolidation = await holder.OptimizeTokenOutputsAsync(threshold: 1, ct: ct);
+            TestContext.Out.WriteLine($"consolidated {consolidation?.OutputsSpent} output(s) by {consolidation?.TransactionHash}");
+            Assert.That(consolidation, Is.Not.Null);
+            Assert.That(consolidation!.TokenIdentifiers, Does.Contain(token));
+            await WaitForAsync(
+                async () => (await holder.GetTokenOutputsAsync(token, ct)).Count == 1,
+                "one output of the token",
+                ct);
+            Assert.That(await TokenBalanceAsync(holder, token, ct), Is.EqualTo(before + 2));
+        }
+        finally
+        {
+            await holder.TransferTokensAsync(token, 2, sender.GetSparkAddress(), ct: CancellationToken.None);
+        }
     }
 
     [Test]
@@ -458,6 +539,16 @@ public class ReferenceFeatureIntegrationTests
                 await wallet.ClearViewerIdentityPublicKeyAsync(CancellationToken.None);
             }
         }
+    }
+
+    /// <summary>NSPK, the test token wallet A issued.</summary>
+    private async Task<string> NspkAsync(CancellationToken ct)
+    {
+        var issuer = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var token = (await issuer.QueryTokenMetadataAsync(issuerPublicKeys: [issuer.IdentityPublicKey], ct: ct))
+            .FirstOrDefault(t => t.TokenTicker == "NSPK")?.TokenIdentifier;
+        Assume.That(token, Is.Not.Null, "wallet A has not issued NSPK");
+        return token!;
     }
 
     /// <summary>The freezable token <paramref name="issuer"/> issued, issued now if it has none.</summary>

@@ -10,11 +10,16 @@ namespace NSpark.UnitTests.Services;
 
 /// <summary>
 /// Token transaction history read by hash and by filter, each version 3 transaction checked
-/// against its hash; and the token L1 address.
+/// against its hash; the token L1 address; and the batch transfer and output consolidation that
+/// spend several outputs in one transaction.
 /// </summary>
 [TestFixture]
 public class TokenHistoryTests
 {
+    private static readonly byte[] SecondTokenId = Enumerable.Repeat((byte)0x05, 32).ToArray();
+
+    private static string SecondToken => TokenIdentifier.Encode(SecondTokenId, SparkNetwork.Regtest);
+
     private static string Hex(byte[] bytes) => Convert.ToHexString(bytes).ToLowerInvariant();
 
     /// <summary>A version 3 transfer as the operators report it, in the older <c>TokenTransaction</c> shape.</summary>
@@ -250,5 +255,108 @@ public class TokenHistoryTests
         var key = Convert.FromHexString("0279BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798");
         TokenHistoryService.TokenL1Address(key, SparkNetwork.Mainnet).Should().Be("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
         TokenHistoryService.TokenL1Address(key, SparkNetwork.Regtest).Should().Be("bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080");
+    }
+
+    // ───────────────────────────────── Batch transfer ─────────────────────────────────
+
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task A_batch_pays_every_receiver_in_one_transaction_with_change_for_each_token(CancellationToken ct)
+    {
+        var state = FakeOperatorState.Accepting();
+        state.BroadcastMode = FakeOperatorState.Broadcast.Finalize;
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            state.SetTokenOutputs([.. TokenOutputLockTests.WalletOutputs(wallet, [100, 50]), SecondTokenOutput(wallet, 2, 30)]);
+            var r1 = TokenFlowTestsKey(0x31);
+            var r2 = TokenFlowTestsKey(0x32);
+
+            var result = await wallet.BatchTransferTokensAsync(
+                [
+                    new(TokenOutputLockTests.Token, 120, SparkAddress.Encode(r1, SparkNetwork.Regtest)),
+                    new(SecondToken, 20, SparkAddress.Encode(r1, SparkNetwork.Regtest)),
+                    new(TokenOutputLockTests.Token, 10, SparkAddress.Encode(r2, SparkNetwork.Regtest)),
+                ],
+                ct: ct);
+
+            var partial = state.Broadcasts.Should().ContainSingle().Subject.Request.PartialTokenTransaction;
+            partial.TransferInput.OutputsToSpend.Select(o => o.PrevTokenTransactionVout).Should().BeEquivalentTo([0u, 1u, 2u]);
+            partial.PartialTokenOutputs
+                .Select(o => (Hex(o.OwnerPublicKey.ToByteArray()), Hex(o.TokenIdentifier.ToByteArray()), TokenService.DecodeUInt128(o.TokenAmount)))
+                .Should().Equal(
+                    (Hex(r1), Hex(TokenOutputLockTests.TokenId), (UInt128)120),
+                    (Hex(r1), Hex(SecondTokenId), (UInt128)20),
+                    (Hex(r2), Hex(TokenOutputLockTests.TokenId), (UInt128)10),
+                    (wallet.IdentityPublicKeyHex, Hex(TokenOutputLockTests.TokenId), (UInt128)20),
+                    (wallet.IdentityPublicKeyHex, Hex(SecondTokenId), (UInt128)10));
+            result.TransactionHash.Should().Be(Hex(ProtoHash.Hash(FakeOperatorHandler.Finalize(partial))));
+        });
+    }
+
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task A_batch_short_of_one_token_names_it_sends_nothing_and_locks_nothing(CancellationToken ct)
+    {
+        var state = FakeOperatorState.Accepting();
+        state.BroadcastMode = FakeOperatorState.Broadcast.Finalize;
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            state.SetTokenOutputs([.. TokenOutputLockTests.WalletOutputs(wallet, [100]), SecondTokenOutput(wallet, 1, 30)]);
+            var receiver = SparkAddress.Encode(TokenFlowTestsKey(0x31), SparkNetwork.Regtest);
+
+            await FluentActions.Awaiting(() => wallet.BatchTransferTokensAsync(
+                    [new(TokenOutputLockTests.Token, 100, receiver), new(SecondToken, 31, receiver)], ct: ct))
+                .Should().ThrowAsync<SparkConfigurationException>().WithMessage($"{SecondToken}: Insufficient*");
+            state.Broadcasts.Should().BeEmpty();
+
+            // The first token's output was not left locked by the refused batch.
+            await wallet.BatchTransferTokensAsync([new(TokenOutputLockTests.Token, 100, receiver)], ct: ct);
+            state.Broadcasts.Should().ContainSingle();
+
+            await FluentActions.Awaiting(() => wallet.BatchTransferTokensAsync([], ct: ct)).Should().ThrowAsync<ArgumentException>();
+            await FluentActions.Awaiting(() => wallet.BatchTransferTokensAsync([new(SecondToken, 0, receiver)], ct: ct)).Should().ThrowAsync<ArgumentException>();
+            await FluentActions.Awaiting(() => wallet.BatchTransferTokensAsync([new(SecondToken, UInt128.MaxValue, receiver), new(SecondToken, 1, receiver)], ct: ct))
+                .Should().ThrowAsync<ArgumentException>().WithMessage("*128 bits*");
+        });
+    }
+
+    // ───────────────────────────────── Consolidation ─────────────────────────────────
+
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task Consolidation_merges_each_token_over_the_threshold_into_one_output_smallest_first_within_the_cap(CancellationToken ct)
+    {
+        var state = FakeOperatorState.Accepting();
+        state.BroadcastMode = FakeOperatorState.Broadcast.Finalize;
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            state.SetTokenOutputs([.. TokenOutputLockTests.WalletOutputs(wallet, [5, 1, 3]), SecondTokenOutput(wallet, 3, 7)]);
+
+            (await wallet.OptimizeTokenOutputsAsync(threshold: 3, ct: ct)).Should().BeNull("no token has more than 3 outputs");
+            state.Broadcasts.Should().BeEmpty();
+
+            var consolidation = await wallet.OptimizeTokenOutputsAsync(threshold: 2, maxOutputs: 2, ct: ct);
+
+            consolidation.Should().NotBeNull();
+            consolidation!.OutputsSpent.Should().Be(2);
+            consolidation.TokenIdentifiers.Should().Equal(TokenOutputLockTests.Token);
+            var partial = state.Broadcasts.Should().ContainSingle().Subject.Request.PartialTokenTransaction;
+            partial.TransferInput.OutputsToSpend.Select(o => o.PrevTokenTransactionVout).Should().BeEquivalentTo([1u, 2u], "the smallest: 1 and 3");
+            var output = partial.PartialTokenOutputs.Should().ContainSingle().Subject;
+            output.OwnerPublicKey.ToByteArray().Should().Equal(wallet.IdentityPublicKey);
+            TokenService.DecodeUInt128(output.TokenAmount).Should().Be((UInt128)4);
+            consolidation.TransactionHash.Should().Be(Hex(ProtoHash.Hash(FakeOperatorHandler.Finalize(partial))));
+
+            await FluentActions.Awaiting(() => wallet.OptimizeTokenOutputsAsync(threshold: 0, ct: ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+            await FluentActions.Awaiting(() => wallet.OptimizeTokenOutputsAsync(maxOutputs: 1, ct: ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+            await FluentActions.Awaiting(() => wallet.OptimizeTokenOutputsAsync(maxOutputs: 501, ct: ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        });
+    }
+
+    private static OutputWithPreviousTransactionData SecondTokenOutput(SparkWallet wallet, uint vout, ulong amount)
+    {
+        var output = TokenOutputLockTests.Output(vout, amount, owner: wallet.IdentityPublicKey);
+        output.Output.TokenIdentifier = ByteString.CopyFrom(SecondTokenId);
+        return output;
     }
 }
