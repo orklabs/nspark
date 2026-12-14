@@ -52,6 +52,12 @@ will be reflected here.
 ### Changed
 - **Breaking:** a transfer id must be a UUID other than nil (`ArgumentException` otherwise). It
   is sent in the operators' canonical form, lowercase and hyphenated.
+- **The direct ("watchtower") transactions deduct their fee per spent output, as the reference
+  SDK does:** 955 sats from an output above 955, 694 from a 1024-sat output (leaving the 330-sat
+  dust limit), nothing from a smaller one. The flat 955 left a 1024-sat leaf's direct
+  transactions 69 sats, below dust, so they could not relay and the leaf had no on-chain defence
+  against an older state. This applies to the node, refund and HTLC transactions of sends,
+  claims, swaps, exits, renewals, deposits and Lightning payments.
 - The protos are vendored from the reference SDK 0.17.0 (they were at `0b3a32a`, 0.10.0).
 
 ### Deprecated

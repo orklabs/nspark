@@ -55,7 +55,12 @@ public static class SparkTxBuilder
     /// <param name="network">Network identifier (<c>"mainnet"</c> or <c>"regtest"</c>).</param>
     /// <param name="sequence">nSequence (timelock) for the CPFP and direct-from-CPFP refunds.</param>
     /// <param name="directSequence">nSequence for the direct refund variant.</param>
-    /// <param name="feeSats">Fee in satoshis applied to refund outputs that subtract a fee.</param>
+    /// <param name="feeSats">
+    /// Fee in satoshis applied to refund outputs that subtract a fee: the direct-from-CPFP and the
+    /// direct refund. The operators expect the fee for the amount each spends: 955 sats, none for
+    /// 955 or less, and 694 for 1024 sats, so the output stays at the 330-sat dust limit. When the
+    /// direct node's amount owes another fee than the CPFP node's, build its direct refund apart.
+    /// </param>
     public static SparkRefundTxTrio BuildRefundTxTrio(
         byte[] cpfpNodeTx,
         byte[]? directNodeTx,
@@ -95,7 +100,10 @@ public static class SparkTxBuilder
     /// <param name="seqlockPubkey">33-byte compressed pubkey of the timeout branch (typically the sender).</param>
     /// <param name="htlcSequence">HTLC-side relative timelock (protocol constant).</param>
     /// <param name="applyFee">Whether to subtract <paramref name="feeSats"/> from the HTLC output value.</param>
-    /// <param name="feeSats">Fee in satoshis (used when <paramref name="applyFee"/> is true).</param>
+    /// <param name="feeSats">
+    /// Fee in satoshis (used when <paramref name="applyFee"/> is true). The operators expect the fee
+    /// for the spent output's amount: 955 sats, none for 955 or less, and 694 for 1024 sats.
+    /// </param>
     /// <param name="network">Network identifier (<c>"mainnet"</c> or <c>"regtest"</c>).</param>
     public static SparkBitcoinTx BuildHtlcTransaction(
         byte[] nodeTx,
@@ -132,7 +140,10 @@ public static class SparkTxBuilder
     /// <param name="address">Destination address for the root node output.</param>
     /// <param name="sequence">nSequence for the CPFP node tx input.</param>
     /// <param name="directSequence">nSequence for the direct node tx input.</param>
-    /// <param name="feeSats">Fee in satoshis applied to the direct variant.</param>
+    /// <param name="feeSats">
+    /// Fee in satoshis applied to the direct variant. The operators expect the fee for the spent
+    /// output's amount: 955 sats, none for 955 or less, and 694 for 1024 sats.
+    /// </param>
     public static SparkNodeTxPair BuildNodeTxPair(
         byte[] parentTx,
         uint vout,
@@ -153,6 +164,74 @@ public static class SparkTxBuilder
             Cpfp: ToSparkBitcoinTx(result.@cpfp),
             Direct: ToSparkBitcoinTx(result.@direct));
     }
+
+    /// <summary>
+    /// The node transaction pair spending output <paramref name="vout"/> of
+    /// <paramref name="parentTx"/>, its direct transaction paying the fee for that output's amount
+    /// (<see cref="SparkConstants.FeeForAmount"/>; the reference SDK's <c>createNodeTxs</c>).
+    /// </summary>
+    internal static SparkNodeTxPair NodeTxPair(byte[] parentTx, uint vout, string address, uint sequence, uint directSequence) =>
+        BuildNodeTxPair(parentTx, vout, address, sequence, directSequence, SparkConstants.FeeForOutput(parentTx, vout));
+
+    /// <summary>
+    /// The refund trio spending output <paramref name="vout"/> of the node transactions (the
+    /// reference SDK's <c>createRefundTxs</c>): the direct-from-CPFP refund pays the fee for the
+    /// CPFP node's amount, and the direct refund the fee for the direct node's, which already paid
+    /// one. The native builder applies one fee to both, so a direct refund owing another is built
+    /// again with its own.
+    /// </summary>
+    internal static SparkRefundTxTrio RefundTxTrio(
+        byte[] cpfpNodeTx,
+        byte[]? directNodeTx,
+        uint vout,
+        byte[] receivingPublicKey,
+        string network,
+        uint sequence,
+        uint directSequence)
+    {
+        var cpfpFee = SparkConstants.FeeForOutput(cpfpNodeTx, vout);
+        var trio = BuildRefundTxTrio(cpfpNodeTx, directNodeTx, vout, receivingPublicKey, network, sequence, directSequence, cpfpFee);
+        if (directNodeTx is null)
+        {
+            return trio;
+        }
+
+        var directFee = SparkConstants.FeeForOutput(directNodeTx, vout);
+        return directFee == cpfpFee
+            ? trio
+            : trio with
+            {
+                DirectRefund = BuildRefundTxTrio(
+                    cpfpNodeTx, directNodeTx, vout, receivingPublicKey, network, sequence, directSequence, directFee).DirectRefund,
+            };
+    }
+
+    /// <summary>
+    /// A Lightning HTLC transaction spending output <paramref name="vout"/> of
+    /// <paramref name="nodeTx"/>; one that pays a fee pays the fee for that output's amount (the
+    /// reference SDK's <c>createLightningHTLCTransaction</c>).
+    /// </summary>
+    internal static SparkBitcoinTx HtlcTransaction(
+        byte[] nodeTx,
+        uint vout,
+        uint sequence,
+        byte[] paymentHash,
+        byte[] hashlockPubkey,
+        byte[] seqlockPubkey,
+        uint htlcSequence,
+        bool applyFee,
+        string network) =>
+        BuildHtlcTransaction(
+            nodeTx,
+            vout,
+            sequence,
+            paymentHash,
+            hashlockPubkey,
+            seqlockPubkey,
+            htlcSequence,
+            applyFee,
+            applyFee ? SparkConstants.FeeForOutput(nodeTx, vout) : 0,
+            network);
 
     /// <summary>
     /// Compute the BIP-341 (taproot) sighash for a multi-input transaction where each input

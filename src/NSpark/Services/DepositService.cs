@@ -18,7 +18,6 @@ public static class DepositService
 {
     private const uint InitialRefundSequence = 2000;
     private const uint DirectTimelockOffset = 50;
-    private const ulong DefaultFeeSats = SparkConstants.DefaultRefundFeeSats; // 191 vbytes × 5 sat/vbyte
 
     /// <summary>
     /// Generate a one-time deposit address for receiving on-chain BTC into the Spark wallet.
@@ -106,24 +105,22 @@ public static class DepositService
         var signingPubKey = await wallet.Signer.GetLeafPublicKeyAsync(leafId, ct).ConfigureAwait(false);
 
         // Root node tx pair (CPFP + direct) spending the deposit output.
-        var rootNodeTx = SparkTxBuilder.BuildNodeTxPair(
+        var rootNodeTx = SparkTxBuilder.NodeTxPair(
             parentTx: rawTx,
             vout: outputIndex,
             address: depositInfo.DepositAddress,
             sequence: 0,
-            directSequence: DirectTimelockOffset,
-            feeSats: DefaultFeeSats);
+            directSequence: DirectTimelockOffset);
 
         // Initial refunds: cpfp at 2000, directFromCpfp at 2050.
-        var refundTrio = SparkTxBuilder.BuildRefundTxTrio(
+        var refundTrio = SparkTxBuilder.RefundTxTrio(
             cpfpNodeTx: rootNodeTx.Cpfp.Tx,
             directNodeTx: null,
             vout: 0,
             receivingPublicKey: signingPubKey,
             network: networkStr,
             sequence: InitialRefundSequence,
-            directSequence: InitialRefundSequence + DirectTimelockOffset,
-            feeSats: DefaultFeeSats);
+            directSequence: InitialRefundSequence + DirectTimelockOffset);
 
         // Signing commitments (3: root, cpfpRefund, directFromCpfpRefund).
         var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);

@@ -154,14 +154,13 @@ internal static class TimelockHelper
         uint sequence,
         uint directSequence)
     {
-        return SparkTxBuilder.BuildRefundTxTrio(
+        return SparkTxBuilder.RefundTxTrio(
             cpfpNodeTx: node.NodeTx.ToByteArray(),
             directNodeTx: DirectNodeTxForRefund(node),
             vout: 0,
             receivingPublicKey: receivingPublicKey,
             network: network,
             sequence: sequence,
-            directSequence: directSequence,
-            feeSats: SparkConstants.DefaultRefundFeeSats);
+            directSequence: directSequence);
     }
 }

@@ -944,6 +944,170 @@ public class HardeningIntegrationTests
             $"[{pair.SenderLabel}] the receiver's stream claimed {whileDown.Id} on connection and {whileUp.Id} on arrival, " +
             "and reported each with the transfer completed and its leaves held");
     }
+
+    // ── Direct refunds ──
+
+    /// <summary>
+    /// The fee the reference SDK's <c>feeForAmount</c> (0.12.0 and later) has a direct-chain
+    /// transaction deduct from the output it spends, written out here so that the checks do not
+    /// lean on nspark's own: 955 sats; none when the output cannot cover that; and 694 for
+    /// 1024 sats, which leaves exactly the 330-sat dust limit.
+    /// </summary>
+    private static ulong ReferenceDirectFee(ulong spent) => spent == 1024 ? 694UL : spent > 955 ? 955UL : 0UL;
+
+    /// <summary>What a refund spends from <paramref name="parentTx"/>, which it must spend, and what it pays out.</summary>
+    private static (ulong Spent, ulong Paid) SpentAndPaid(byte[] refundTx, byte[] parentTx, string context)
+    {
+        var refund = RawTransaction.Parse(refundTx, "refund tx");
+        var parent = RawTransaction.Parse(parentTx, "node tx");
+        Assert.That(refund.Inputs, Has.Count.EqualTo(1), $"{context} spends one output");
+        Assert.That(refund.Inputs[0].PreviousTxid, Is.EqualTo(parent.Txid), $"{context} spends its node transaction");
+        return (parent.OutputAt(refund.Inputs[0].PreviousIndex).Value, refund.Outputs[0].Value);
+    }
+
+    /// <summary>A leaf's direct-chain refunds: what each spends and pays, or null where the leaf has none.</summary>
+    private sealed record DirectRefunds((ulong Spent, ulong Paid)? FromCpfp, (ulong Spent, ulong Paid)? Direct)
+    {
+        public override string ToString() =>
+            $"direct-from-CPFP refund {Describe(FromCpfp)}, direct refund {Describe(Direct)}";
+
+        private static string Describe((ulong Spent, ulong Paid)? refund) =>
+            refund is { } r ? $"pays {r.Paid} of {r.Spent}" : "none";
+    }
+
+    /// <summary>
+    /// Checks a leaf's direct-chain refunds: the direct-from-CPFP refund spends the CPFP node
+    /// transaction and the direct refund the direct one, and each pays what it spends less the
+    /// reference fee for it.
+    /// </summary>
+    private static DirectRefunds AssertDirectRefundsPayTheReferenceFee(
+        Google.Protobuf.ByteString nodeTx,
+        Google.Protobuf.ByteString directTx,
+        Google.Protobuf.ByteString directFromCpfpRefundTx,
+        Google.Protobuf.ByteString directRefundTx,
+        string context)
+    {
+        (ulong Spent, ulong Paid)? fromCpfp = null;
+        (ulong Spent, ulong Paid)? direct = null;
+        if (!directFromCpfpRefundTx.IsEmpty)
+        {
+            var r = SpentAndPaid(directFromCpfpRefundTx.ToByteArray(), nodeTx.ToByteArray(), $"{context}: the direct-from-CPFP refund");
+            Assert.That(r.Paid, Is.EqualTo(r.Spent - ReferenceDirectFee(r.Spent)), $"{context}: the direct-from-CPFP refund of {r.Spent} sats pays");
+            fromCpfp = r;
+        }
+
+        if (!directRefundTx.IsEmpty && !directTx.IsEmpty)
+        {
+            var r = SpentAndPaid(directRefundTx.ToByteArray(), directTx.ToByteArray(), $"{context}: the direct refund");
+            Assert.That(r.Paid, Is.EqualTo(r.Spent - ReferenceDirectFee(r.Spent)), $"{context}: the direct refund of {r.Spent} sats pays");
+            direct = r;
+        }
+
+        return new DirectRefunds(fromCpfp, direct);
+    }
+
+    /// <summary>
+    /// The direct refunds stored for every leaf the wallets hold — built by this wallet when it
+    /// claimed or renewed the leaf, and accepted by the operators — pay what they spend less the
+    /// reference fee, so a 1024-sat leaf's direct-from-CPFP refund pays exactly the 330-sat dust
+    /// limit. Moves nothing.
+    /// </summary>
+    [Test]
+    public async Task The_direct_refunds_of_every_leaf_the_wallets_hold_pay_what_they_spend_less_the_reference_fee()
+    {
+        using var cts = Timeout(TimeSpan.FromMinutes(2));
+        var ct = cts.Token;
+        var checkedLeaves = 0;
+        foreach (var (label, wallet) in new[] { ("A", _walletA), ("B", _walletB) })
+        {
+            foreach (var leaf in (await wallet.GetLeavesAsync(ct)).Where(l => l.Status == "AVAILABLE").OrderByDescending(l => l.ValueSats))
+            {
+                var node = leaf.Node;
+                var refunds = AssertDirectRefundsPayTheReferenceFee(
+                    node.NodeTx, node.DirectTx, node.DirectFromCpfpRefundTx, node.DirectRefundTx, $"[{label}] leaf {leaf.Id} ({leaf.ValueSats} sats)");
+                if (leaf.ValueSats == 1024)
+                {
+                    Assert.That(refunds.FromCpfp, Is.EqualTo(((ulong)1024, (ulong)330)), $"[{label}] the 1024-sat leaf {leaf.Id}");
+                }
+
+                TestContext.Out.WriteLine($"[{label}] {leaf.ValueSats,5} sats, leaf {leaf.Id}, refund timelock {leaf.RefundTimelockBlocks,4}: {refunds}");
+                checkedLeaves++;
+            }
+        }
+
+        if (checkedLeaves == 0)
+        {
+            Assert.Inconclusive("Neither test wallet holds a leaf.");
+        }
+    }
+
+    /// <summary>
+    /// A 1024-sat leaf sent to the other wallet and back. On each leg the direct refunds the sender
+    /// signs for the receiver, and those the receiver signs when it claims, pay what they spend
+    /// less the reference fee, the direct-from-CPFP refund exactly the 330-sat dust limit, and the
+    /// operators accept them.
+    /// </summary>
+    [Test, Explicit(MovesSats)]
+    public async Task A_1024_sat_leaf_sent_there_and_back_keeps_direct_refunds_that_pay_the_330_sat_dust_limit()
+    {
+        using var cts = Timeout(TimeSpan.FromMinutes(5));
+        var ct = cts.Token;
+        var pair = await MakePairAsync(ct);
+        const long value = 1024;
+        RequireSpendable(pair, value);
+        var leaf = (await pair.Sender.GetSpendableLeavesAsync(ct)).FirstOrDefault(l => l.ValueSats == value);
+        if (leaf is null)
+        {
+            await pair.Sender.RequestLeavesSwapAsync([value], ct);
+            leaf = (await pair.Sender.GetSpendableLeavesAsync(ct)).FirstOrDefault(l => l.ValueSats == value);
+        }
+
+        if (leaf is null)
+        {
+            Assert.Inconclusive($"The sender holds no {value}-sat leaf, and a swap for one gave none.");
+        }
+
+        var leafId = leaf!.Id;
+        foreach (var (from, to, leg) in new[] { (pair.Sender, pair.Receiver, "there"), (pair.Receiver, pair.Sender, "back") })
+        {
+            await to.ClaimPendingTransfersAsync(ct);
+            var toBefore = (await to.GetBalanceAsync(ct)).SatsBalance;
+            var heldBefore = (await to.GetLeavesAsync(ct)).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+            var current = (await from.GetSpendableLeavesAsync(ct)).Single(l => l.Id == leafId);
+            Assert.That(current.ValueSats, Is.EqualTo(value), $"{leg}: the leaf sent");
+            var sent = await from.TransferLeavesAsync(
+                [current], to.IdentityPublicKey, new TransferService.SendAttempt(Guid.NewGuid().ToString("D"), EarlierAttempt: false), ct);
+
+            // The refunds the sender signed for the receiver, if the operators return them.
+            var signed = (await from.QueryTransferByIdAsync(sent.Id, ct)).Leaves.Single();
+            var bySender = signed.IntermediateDirectFromCpfpRefundTx.IsEmpty
+                ? null
+                : AssertDirectRefundsPayTheReferenceFee(
+                    signed.Leaf.NodeTx, signed.Leaf.DirectTx, signed.IntermediateDirectFromCpfpRefundTx, signed.IntermediateDirectRefundTx,
+                    $"{leg}: signed by the sender");
+            if (bySender is not null)
+            {
+                Assert.That(bySender.FromCpfp, Is.EqualTo(((ulong)value, (ulong)330)), $"{leg}: signed by the sender");
+            }
+
+            // The refunds the receiver signed when it claimed, as the operators store them. A claim
+            // that renews the leaf may give it a new id, so it is the one 1024-sat leaf the
+            // receiver did not hold before.
+            var toAfter = await ClaimUntilAsync(to, toBefore.Owned + value, ct);
+            Assert.That(toAfter.Owned, Is.EqualTo(toBefore.Owned + value), $"{leg}: the receiver's owned sats");
+            var received = (await to.GetLeavesAsync(ct)).Where(l => !heldBefore.Contains(l.Id) && l.ValueSats == value).ToList();
+            Assert.That(received, Has.Count.EqualTo(1), $"{leg}: new {value}-sat leaves the receiver holds");
+            var claimed = received[0];
+            leafId = claimed.Id;
+            var byReceiver = AssertDirectRefundsPayTheReferenceFee(
+                claimed.Node.NodeTx, claimed.Node.DirectTx, claimed.Node.DirectFromCpfpRefundTx, claimed.Node.DirectRefundTx,
+                $"{leg}: claimed by the receiver");
+            Assert.That(byReceiver.FromCpfp, Is.EqualTo(((ulong)value, (ulong)330)), $"{leg}: claimed by the receiver");
+            TestContext.Out.WriteLine(
+                $"{leg}: transfer {sent.Id}; signed by the sender: {bySender?.ToString() ?? "not returned"}; " +
+                $"claimed by the receiver as leaf {claimed.Id}, refund timelock {claimed.RefundTimelockBlocks}: {byReceiver}");
+        }
+    }
 }
 
 // =============================================================================

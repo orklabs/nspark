@@ -655,11 +655,11 @@ public static class LightningService
             var (htlcSeq, htlcDirectSeq) = TimelockHelper.HtlcSequences(node.RefundTx.ToByteArray(), PayOperation, leaf.Id);
 
             // CPFP HTLC refund (no fee applied).
-            var cpfpHtlc = SparkTxBuilder.BuildHtlcTransaction(
+            var cpfpHtlc = SparkTxBuilder.HtlcTransaction(
                 nodeTx: nodeTxBytes, vout: 0, sequence: htlcSeq,
                 paymentHash: paymentHash, hashlockPubkey: sspPubKey,
                 seqlockPubkey: senderPubKey, htlcSequence: LightningHtlcSequence,
-                applyFee: false, feeSats: 0, network: networkStr);
+                applyFee: false, network: networkStr);
             htlcCpfpJobs.Add(await FrostSigningHelper.BuildSigningJobAsync(
                 wallet.Signer, node.Id, verifyingKey,
                 cpfpHtlc.Tx, cpfpHtlc.Sighash,
@@ -670,11 +670,12 @@ public static class LightningService
             // one then, unlike plain refunds.
             if (!node.DirectTx.IsEmpty)
             {
-                var directHtlc = SparkTxBuilder.BuildHtlcTransaction(
+                // Pays the fee for the direct node's amount, which already paid one.
+                var directHtlc = SparkTxBuilder.HtlcTransaction(
                     nodeTx: node.DirectTx.ToByteArray(), vout: 0, sequence: htlcDirectSeq,
                     paymentHash: paymentHash, hashlockPubkey: sspPubKey,
                     seqlockPubkey: senderPubKey, htlcSequence: LightningHtlcSequence,
-                    applyFee: true, feeSats: SparkConstants.DefaultRefundFeeSats, network: networkStr);
+                    applyFee: true, network: networkStr);
                 htlcDirectJobs.Add(await FrostSigningHelper.BuildSigningJobAsync(
                     wallet.Signer, node.Id, verifyingKey,
                     directHtlc.Tx, directHtlc.Sighash,
@@ -683,11 +684,11 @@ public static class LightningService
             }
 
             // DirectFromCpfp HTLC refund (always, from the cpfp node tx).
-            var directFromCpfpHtlc = SparkTxBuilder.BuildHtlcTransaction(
+            var directFromCpfpHtlc = SparkTxBuilder.HtlcTransaction(
                 nodeTx: nodeTxBytes, vout: 0, sequence: htlcDirectSeq,
                 paymentHash: paymentHash, hashlockPubkey: sspPubKey,
                 seqlockPubkey: senderPubKey, htlcSequence: LightningHtlcSequence,
-                applyFee: true, feeSats: SparkConstants.DefaultRefundFeeSats, network: networkStr);
+                applyFee: true, network: networkStr);
             htlcDirectFromCpfpJobs.Add(await FrostSigningHelper.BuildSigningJobAsync(
                 wallet.Signer, node.Id, verifyingKey,
                 directFromCpfpHtlc.Tx, directFromCpfpHtlc.Sighash,

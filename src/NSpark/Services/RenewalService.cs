@@ -404,13 +404,12 @@ public static class RenewalService
         }
 
         var newNodeSequence = bit30 | (nodeTimelock - TimelockHelper.TimeLockInterval);
-        var nodePair = SparkTxBuilder.BuildNodeTxPair(
+        var nodePair = SparkTxBuilder.NodeTxPair(
             parent.NodeTx.ToByteArray(),
             vout: node.Vout,
             address: LeafNodeAddress(node.VerifyingPublicKey.ToByteArray(), network),
             sequence: newNodeSequence,
-            directSequence: newNodeSequence + TimelockHelper.DirectTimelockOffset,
-            feeSats: SparkConstants.DefaultRefundFeeSats);
+            directSequence: newNodeSequence + TimelockHelper.DirectTimelockOffset);
         return new RenewalTransactions(null, nodePair, InitialRefunds(nodePair, signingPublicKey, network));
     }
 
@@ -426,20 +425,18 @@ public static class RenewalService
         SparkNetwork network)
     {
         var address = LeafNodeAddress(node.VerifyingPublicKey.ToByteArray(), network);
-        var splitPair = SparkTxBuilder.BuildNodeTxPair(
+        var splitPair = SparkTxBuilder.NodeTxPair(
             parent.NodeTx.ToByteArray(),
             vout: node.Vout,
             address: address,
             sequence: 0,
-            directSequence: TimelockHelper.DirectTimelockOffset,
-            feeSats: SparkConstants.DefaultRefundFeeSats);
-        var nodePair = SparkTxBuilder.BuildNodeTxPair(
+            directSequence: TimelockHelper.DirectTimelockOffset);
+        var nodePair = SparkTxBuilder.NodeTxPair(
             splitPair.Cpfp.Tx,
             vout: 0,
             address: address,
             sequence: RenewalInitialSequence,
-            directSequence: RenewalInitialSequence + TimelockHelper.DirectTimelockOffset,
-            feeSats: SparkConstants.DefaultRefundFeeSats);
+            directSequence: RenewalInitialSequence + TimelockHelper.DirectTimelockOffset);
         return new RenewalTransactions(splitPair, nodePair, InitialRefunds(nodePair, signingPublicKey, network));
     }
 
@@ -452,38 +449,35 @@ public static class RenewalService
         byte[] signingPublicKey,
         SparkNetwork network)
     {
-        var nodePair = SparkTxBuilder.BuildNodeTxPair(
+        var nodePair = SparkTxBuilder.NodeTxPair(
             node.NodeTx.ToByteArray(),
             vout: 0,
             address: LeafNodeAddress(node.VerifyingPublicKey.ToByteArray(), network),
             sequence: 0,
-            directSequence: TimelockHelper.DirectTimelockOffset,
-            feeSats: SparkConstants.DefaultRefundFeeSats);
+            directSequence: TimelockHelper.DirectTimelockOffset);
 
         // Zero-timelock node → no direct node context for the refunds.
-        var refunds = SparkTxBuilder.BuildRefundTxTrio(
+        var refunds = SparkTxBuilder.RefundTxTrio(
             nodePair.Cpfp.Tx,
             directNodeTx: null,
             vout: 0,
             receivingPublicKey: signingPublicKey,
             network: FrostSigningHelper.GetNetworkString(network),
             sequence: RenewalInitialSequence,
-            directSequence: RenewalInitialSequence + TimelockHelper.DirectTimelockOffset,
-            feeSats: SparkConstants.DefaultRefundFeeSats);
+            directSequence: RenewalInitialSequence + TimelockHelper.DirectTimelockOffset);
         return new RenewalTransactions(null, nodePair, refunds);
     }
 
     /// <summary>Refunds at the initial timelock (2000) spending a renewed node pair.</summary>
     private static SparkRefundTxTrio InitialRefunds(SparkNodeTxPair nodePair, byte[] signingPublicKey, SparkNetwork network) =>
-        SparkTxBuilder.BuildRefundTxTrio(
+        SparkTxBuilder.RefundTxTrio(
             nodePair.Cpfp.Tx,
             nodePair.Direct.Tx,
             vout: 0,
             receivingPublicKey: signingPublicKey,
             network: FrostSigningHelper.GetNetworkString(network),
             sequence: RenewalInitialSequence,
-            directSequence: RenewalInitialSequence + TimelockHelper.DirectTimelockOffset,
-            feeSats: SparkConstants.DefaultRefundFeeSats);
+            directSequence: RenewalInitialSequence + TimelockHelper.DirectTimelockOffset);
 
     // ── Shared plumbing ──
 
