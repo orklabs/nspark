@@ -4,6 +4,9 @@ using Polly;
 
 namespace NSpark.UnitTests.Connection;
 
+// The helper is obsolete (retrying a call that moves funds can pay twice) but still shipped.
+#pragma warning disable CS0618
+
 /// <summary>
 /// Tests for the Polly v8 pipeline used to wrap gRPC calls to Signing Operators.
 /// </summary>

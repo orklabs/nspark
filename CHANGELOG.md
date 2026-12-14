@@ -11,6 +11,20 @@ will be reflected here.
 ## [Unreleased]
 
 ### Security
+- **A Spark send whose outcome is unclear is no longer reported as failed, or sent twice.**
+  `start_transfer_v2`, the call that hands a send's leaves over, was retried by the transport on
+  UNAVAILABLE and CANCELLED, and any failure reached the caller as an error that read as "not
+  paid", while the operators may have committed the transfer. As in the reference SDK, the call
+  now goes out once. A send that fails where the request may have arrived is looked up under
+  its transfer id on the coordinator and every other operator. A committed transfer is
+  returned. A send the operators show cannot commit rethrows its error. A send refused without
+  leaving a record goes out once more under the same id with freshly selected leaves. Anything
+  else throws `SparkSendOutcomeUnknownException`, carrying `TransferId`, or
+  `SparkTransferIdInUseException` when another committed send of this wallet holds the id.
+  Cancelling after the request went out also throws `SparkSendOutcomeUnknownException`.
+  Migration: catch both, and never pay again under a new id until `ResolveSendOutcomeAsync`
+  reports `NotSent` (see
+  [`error-handling.md`](docs/error-handling.md#sends-whose-outcome-is-unknown)).
 - **Payments are reported only once claimed, and only on the wallet's network.**
   `SubscribeEventsAsync` reported a payment that arrived on the stream as
   `TransferReceivedEvent` whether or not its claim succeeded, so an app could credit sats the
@@ -21,6 +35,13 @@ will be reflected here.
   (`SparkUntrustedResponseException`) before it decrypts anything.
 
 ### Added
+- `ResolveSendOutcomeAsync(transferId)` (the reference SDK's `resolveSendOutcome`): what became
+  of a send reported unknown, as a `SendOutcome` whose `Kind` is `Committed` or `IdInUse` (with
+  the transfer), `NotSent`, or `Unknown`. It refuses a Lightning payment's id: use
+  `GetLightningSendsByTransferIdAsync` for those.
+- `SendAsync(receiverSparkAddress, amountSats, transferId)`: a send under an id the caller
+  chose and stored first, so that the payment can be settled after a crash or an unknown
+  outcome. The `receiverIdentityPublicKey` overload already took a `transferId`.
 - `SparkTransfer.ValueReceivedByWalletSats` and `ValueSentByWalletSats`: this wallet's share,
   from the leaves on its receiver and sender entries. `SparkTransfer.Network`: the network the
   operators recorded the transfer on.
@@ -29,12 +50,17 @@ will be reflected here.
   stopped receiving code at `0b3a32a` (reference 0.10.0).
 
 ### Changed
+- **Breaking:** a transfer id must be a UUID other than nil (`ArgumentException` otherwise). It
+  is sent in the operators' canonical form, lowercase and hyphenated.
 - The protos are vendored from the reference SDK 0.17.0 (they were at `0b3a32a`, 0.10.0).
 
 ### Deprecated
 - `SparkTransfer.TotalValueSats` is the whole transfer's value across all its receivers, never
   this wallet's share, so a multi-receiver transfer over-reported what the wallet received. Use
   `ValueReceivedByWalletSats` or `ValueSentByWalletSats`.
+- `SparkResiliencePolicies`: a Polly pipeline that retries an operation which moves funds can
+  pay twice when the first attempt committed after all. NSpark retries what is safe to retry
+  itself; retry a send only under the same transfer id.
 
 ### Removed
 - **Breaking:** `TokenTransactionVersion` and `SparkOptions.TokenTransactionVersion`. The

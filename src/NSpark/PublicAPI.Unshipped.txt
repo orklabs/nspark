@@ -1174,3 +1174,33 @@ NSpark.Models.SparkTransfer.ValueReceivedByWalletSats.get -> long
 NSpark.Models.SparkTransfer.ValueReceivedByWalletSats.init -> void
 NSpark.Models.SparkTransfer.ValueSentByWalletSats.get -> long
 NSpark.Models.SparkTransfer.ValueSentByWalletSats.init -> void
+NSpark.Exceptions.SparkSendOutcomeUnknownException
+NSpark.Exceptions.SparkSendOutcomeUnknownException.SendError.get -> System.Exception!
+NSpark.Exceptions.SparkSendOutcomeUnknownException.SparkSendOutcomeUnknownException(string! operation, string! transferId, System.Exception! sendError) -> void
+NSpark.Exceptions.SparkSendOutcomeUnknownException.TransferId.get -> string!
+NSpark.Exceptions.SparkTransferIdInUseException
+NSpark.Exceptions.SparkTransferIdInUseException.SendError.get -> System.Exception!
+NSpark.Exceptions.SparkTransferIdInUseException.SparkTransferIdInUseException(string! operation, string! transferId, NSpark.Models.SparkTransfer! transfer, System.Exception! sendError) -> void
+NSpark.Exceptions.SparkTransferIdInUseException.Transfer.get -> NSpark.Models.SparkTransfer!
+NSpark.Exceptions.SparkTransferIdInUseException.TransferId.get -> string!
+NSpark.Models.SendOutcome
+NSpark.Models.SendOutcome.<Clone>$() -> NSpark.Models.SendOutcome!
+NSpark.Models.SendOutcome.Deconstruct(out NSpark.Models.SendOutcomeKind Kind, out NSpark.Models.SparkTransfer? Transfer) -> void
+NSpark.Models.SendOutcome.Equals(NSpark.Models.SendOutcome? other) -> bool
+NSpark.Models.SendOutcome.Kind.get -> NSpark.Models.SendOutcomeKind
+NSpark.Models.SendOutcome.Kind.init -> void
+NSpark.Models.SendOutcome.SendOutcome(NSpark.Models.SendOutcomeKind Kind, NSpark.Models.SparkTransfer? Transfer = null) -> void
+NSpark.Models.SendOutcome.Transfer.get -> NSpark.Models.SparkTransfer?
+NSpark.Models.SendOutcome.Transfer.init -> void
+NSpark.Models.SendOutcomeKind
+NSpark.Models.SendOutcomeKind.Committed = 1 -> NSpark.Models.SendOutcomeKind
+NSpark.Models.SendOutcomeKind.IdInUse = 2 -> NSpark.Models.SendOutcomeKind
+NSpark.Models.SendOutcomeKind.NotSent = 3 -> NSpark.Models.SendOutcomeKind
+NSpark.Models.SendOutcomeKind.Unknown = 0 -> NSpark.Models.SendOutcomeKind
+override NSpark.Models.SendOutcome.Equals(object? obj) -> bool
+override NSpark.Models.SendOutcome.GetHashCode() -> int
+override NSpark.Models.SendOutcome.ToString() -> string!
+static NSpark.Models.SendOutcome.operator !=(NSpark.Models.SendOutcome? left, NSpark.Models.SendOutcome? right) -> bool
+static NSpark.Models.SendOutcome.operator ==(NSpark.Models.SendOutcome? left, NSpark.Models.SendOutcome? right) -> bool
+static NSpark.Services.TransferService.ResolveSendOutcomeAsync(this NSpark.SparkWallet! wallet, string! transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SendOutcome!>!
+static NSpark.Services.TransferService.SendAsync(this NSpark.SparkWallet! wallet, string! receiverSparkAddress, long amountSats, string? transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!

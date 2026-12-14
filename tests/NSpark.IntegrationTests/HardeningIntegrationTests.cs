@@ -347,7 +347,8 @@ public class HardeningIntegrationTests
         while (true)
         {
             var arrivesAt = TimelockHelper.RoundedTimelock(leaf.RefundTimelockBlocks) - TimelockHelper.TimeLockInterval;
-            await current.TransferLeavesAsync([leaf], next.IdentityPublicKey, transferId: null, ct);
+            await current.TransferLeavesAsync(
+                [leaf], next.IdentityPublicKey, new TransferService.SendAttempt(Guid.NewGuid().ToString("D"), EarlierAttempt: false), ct);
             await Task.Delay(TimeSpan.FromSeconds(3), ct);
             var claim = await next.ClaimPendingTransfersAsync(ct);
             Assert.That(claim.Failures, Is.Empty);

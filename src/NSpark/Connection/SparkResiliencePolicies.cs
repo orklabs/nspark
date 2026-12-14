@@ -12,11 +12,12 @@ namespace NSpark.Connection;
 /// breaker that opens after sustained failures.
 /// </summary>
 /// <remarks>
-/// Wired into <see cref="GrpcConnectionPool"/> by future iterations of the
-/// SDK. Today it is exposed so consumers can pre-configure their own gRPC
-/// channels with the same defaults, and so test scaffolding can inject a
-/// no-op pipeline for fault injection.
+/// Obsolete: retrying a call that moves funds on a timeout, an abort or a rate limit can pay twice,
+/// since the first call may have committed. The operator transport retries what is safe itself,
+/// and <c>TransferService.SendAsync</c> looks a failed transfer request up before reporting it:
+/// retry a send only under the same transfer id.
 /// </remarks>
+[Obsolete("Retrying a call that moves funds can pay twice. NSpark retries what is safe itself; retry a send only under the same transferId (see docs/error-handling.md).")]
 public static class SparkResiliencePolicies
 {
     /// <summary>Default per-call timeout for SO RPCs.</summary>

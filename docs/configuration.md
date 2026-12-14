@@ -282,7 +282,8 @@ The operator transport follows the reference SDK and is not configurable:
   subscription is a long-lived stream without one.
 - **Retries**: up to 3 attempts, 1 s → 10 s backoff, on UNAVAILABLE and
   CANCELLED (a pooled connection the operator closed heals this way). The
-  authentication service and the event subscription are not retried by the
+  authentication service, the event subscription and `start_transfer_v2`
+  (the call that hands a Spark send's leaves over) are not retried by the
   transport.
 - **Authentication**: one challenge exchange per operator and identity at a
   time, shared by concurrent calls, up to 8 exchanges (a fresh challenge at
@@ -299,9 +300,10 @@ Also not on `SparkOptions`:
 - **Token cache size / TTL**. `SparkAuthenticator` accepts these via
   constructor, but `SparkConnection` always uses the defaults
   (1024 entries / 1-minute refresh buffer).
-- **Polly pipeline parameters**. `SparkResiliencePolicies.Build()`
-  constructs a pipeline for your own calls; the operator transport uses
-  the retry policy above.
+- **Polly pipeline parameters**. `SparkResiliencePolicies.Build()` is
+  obsolete: retrying an operation that moves funds can pay twice. Retry a
+  send only under the same transfer id
+  ([`error-handling.md`](error-handling.md)).
 - **HttpClient settings** (the SSP and the block explorer). Drive these via
   `IHttpClientFactory` named clients in your DI container.
 

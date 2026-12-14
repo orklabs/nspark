@@ -20,9 +20,12 @@ namespace NSpark.Connection;
 /// Every call goes through <see cref="OperatorTransportInterceptor"/> (a 60 s default deadline,
 /// and the operators' clock from their answers) and the channel's retry policy
 /// (<see cref="RetryPolicy"/>): UNAVAILABLE and CANCELLED are retried, which is how a pooled
-/// connection the operator closed while idle heals. The authentication service and the event
-/// subscription are not retried here: a retried <c>verify_challenge</c> re-sends a challenge the
-/// operator may already have consumed, and the event stream reconnects by itself.
+/// connection the operator closed while idle heals. The authentication service, the event
+/// subscription and <c>start_transfer_v2</c> are not retried here: a retried
+/// <c>verify_challenge</c> re-sends a challenge the operator may already have consumed, the event
+/// stream reconnects by itself, and a resent transfer request can be refused after the first copy
+/// committed. A failed transfer request is looked up on the operators instead
+/// (<c>SendOutcomes</c>), which needs the error to answer the one copy sent.
 /// </para>
 /// <para>
 /// On mainnet an operator is only reached over TLS: an address that is not <c>https://</c> is
@@ -47,6 +50,7 @@ internal sealed class GrpcConnectionPool : IDisposable
     internal const string AuthnService = "spark_authn.SparkAuthnService";
     internal const string SparkServiceName = "spark.SparkService";
     internal const string SubscribeToEventsMethod = "subscribe_to_events";
+    internal const string StartTransferMethod = "start_transfer_v2";
 
     /// <summary>
     /// The reference SDK's retry policy: up to 3 attempts, 1 s → 10 s exponential backoff, on
@@ -154,7 +158,7 @@ internal sealed class GrpcConnectionPool : IDisposable
 
     /// <summary>
     /// Service config shared by every operator channel: the retry policy for every method except
-    /// the authentication service and the event subscription.
+    /// the authentication service, the event subscription and <c>start_transfer_v2</c>.
     /// </summary>
     internal static ServiceConfig CreateServiceConfig() => new()
     {
@@ -168,6 +172,10 @@ internal sealed class GrpcConnectionPool : IDisposable
             new MethodConfig
             {
                 Names = { new MethodName { Service = SparkServiceName, Method = SubscribeToEventsMethod } },
+            },
+            new MethodConfig
+            {
+                Names = { new MethodName { Service = SparkServiceName, Method = StartTransferMethod } },
             },
             new MethodConfig
             {

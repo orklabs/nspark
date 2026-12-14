@@ -152,7 +152,7 @@ NSpark targets a **1.0.0** release on NuGet. Until then, versions are published 
 | Leaf renewal & consolidation | ✅ |
 | FROST signing via Rust UniFFI | ✅ |
 | OpenTelemetry tracing + metrics | ✅ |
-| Polly v8 resilience | ✅ |
+| Send outcomes resolved on every operator (retry a send under its transfer id) | ✅ |
 | Multi-target net8/9/10 | ✅ |
 | BOLT12 offers | ❌ not yet — open a discussion if you need it |
 | Native AOT | 🚧 v1.1 |

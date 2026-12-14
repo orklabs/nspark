@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Google.Protobuf;
 using NSpark.Exceptions;
 using NSpark.Models;
@@ -58,15 +59,65 @@ public static class TransferService
         CancellationToken ct = default)
 #pragma warning restore RS0026
     {
+        return wallet.SendAsync(receiverSparkAddress, amountSats, transferId: null, ct);
+    }
+
+    /// <summary>
+    /// Send sats to another Spark wallet identified by its Spark address, under the transfer id
+    /// <paramref name="transferId"/>.
+    /// </summary>
+    /// <param name="wallet">The sending wallet.</param>
+    /// <param name="receiverSparkAddress">The receiver's Spark address, for the wallet's network.</param>
+    /// <param name="amountSats">The amount to send.</param>
+    /// <param name="transferId">
+    /// The transfer's id, a UUID other than nil; null picks a fresh one. Use an id for one payment
+    /// only. The operators commit an id at most once: to settle a send that failed with
+    /// <see cref="SparkSendOutcomeUnknownException"/>, send the same payment again with that
+    /// exception's <see cref="SparkSendOutcomeUnknownException.TransferId"/>. A retry that reaches
+    /// the operators either completes the payment or reports the earlier send that did: as its
+    /// result, or as the transfer a <see cref="SparkTransferIdInUseException"/> carries when that
+    /// send carried other leaves. Move the payment to a new id only once
+    /// <see cref="ResolveSendOutcomeAsync"/> reports this one <see cref="SendOutcomeKind.NotSent"/>.
+    /// </param>
+    /// <param name="ct">Cancels the send. Once the transfer request has gone out, a cancelled send
+    /// throws <see cref="SparkSendOutcomeUnknownException"/>: the request may still commit.</param>
+    /// <exception cref="SparkConfigurationException">
+    /// The address is malformed, for another network, or a Spark invoice.
+    /// </exception>
+    /// <exception cref="ArgumentException"><paramref name="transferId"/> is not a UUID, or is the nil UUID.</exception>
+    /// <exception cref="SparkSendOutcomeUnknownException">
+    /// The transfer request failed in a way that does not show whether it committed.
+    /// </exception>
+    /// <exception cref="SparkTransferIdInUseException">
+    /// Another committed send of this wallet already holds <paramref name="transferId"/>.
+    /// </exception>
+#pragma warning disable RS0026
+    public static Task<SparkTransfer> SendAsync(
+        this SparkWallet wallet,
+        string receiverSparkAddress,
+        long amountSats,
+        string? transferId,
+        CancellationToken ct = default)
+#pragma warning restore RS0026
+    {
         ArgumentNullException.ThrowIfNull(wallet);
         var receiver = SparkAddress.Decode(receiverSparkAddress, wallet.Options.Network);
-        return wallet.SendAsync(receiver, amountSats, transferId: null, ct);
+        return wallet.SendAsync(receiver, amountSats, transferId, ct);
     }
 
     /// <summary>
     /// Send a Spark transfer to another wallet's identity public key.
     /// Uses the TransferPackage flow (start_transfer_v2) with FROST threshold signing.
     /// </summary>
+    /// <remarks>
+    /// A transfer request that fails after it went out is looked up on the operators before
+    /// anything is reported, as the reference SDK does: a send that committed is returned, one
+    /// that never will throws the request's own error, and one that cannot be told throws
+    /// <see cref="SparkSendOutcomeUnknownException"/>. A request the coordinator refused for a leaf
+    /// another flow holds, and that no operator stored, is sent again once under the same id with
+    /// the leaves read again. See <see cref="SendAsync(SparkWallet, string, long, string?, CancellationToken)"/>
+    /// for <paramref name="transferId"/>.
+    /// </remarks>
 #pragma warning disable RS0026
     public static async Task<SparkTransfer> SendAsync(
         this SparkWallet wallet,
@@ -78,10 +129,284 @@ public static class TransferService
     {
         ArgumentNullException.ThrowIfNull(wallet);
         ValidateSendArguments(receiverIdentityPublicKey, amountSats);
+        var attempt = transferId is null
+            ? new SendAttempt(Guid.NewGuid().ToString("D"), EarlierAttempt: false)
+            : new SendAttempt(CanonicalTransferId(transferId), EarlierAttempt: true);
 
-        // Select leaves to cover amount (exact match or swap)
-        var selectedLeaves = await wallet.SelectLeavesWithSwapAsync(amountSats, ct).ConfigureAwait(false);
-        return await wallet.TransferLeavesAsync(selectedLeaves, receiverIdentityPublicKey, transferId, ct).ConfigureAwait(false);
+        return await SendResolvingRefusalAsync(
+            attempt,
+            async (sendAttempt, token) =>
+            {
+                // Select leaves to cover amount (exact match or swap)
+                var selectedLeaves = await wallet.SelectLeavesWithSwapAsync(amountSats, token).ConfigureAwait(false);
+                return await wallet.TransferLeavesAsync(selectedLeaves, receiverIdentityPublicKey, sendAttempt, token).ConfigureAwait(false);
+            },
+            wallet.OutcomeOfFailedSendAsync,
+            transfer => TransferMapping.ToModel(transfer, wallet.IdentityPublicKey),
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sends with <paramref name="sendOnce"/>, which selects leaves and sends them under its
+    /// attempt. A send the coordinator refused for an unavailable leaf, and that left no row on any
+    /// operator, is sent again once under the same id with the leaves read again: a late copy of
+    /// the refused call could still commit under the id, and the operators commit an id at most
+    /// once, so the two cannot both commit.
+    /// </summary>
+    internal static async Task<SparkTransfer> SendResolvingRefusalAsync(
+        SendAttempt attempt,
+        Func<SendAttempt, CancellationToken, Task<SparkTransfer>> sendOnce,
+        LookUpFailedSend lookUp,
+        Func<Transfer, SparkTransfer> toModel,
+        CancellationToken ct)
+    {
+        (AttemptedSend Attempt, Exception Error) refused;
+        try
+        {
+            return await sendOnce(attempt, ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (attempt.RefusalLeavingNoRow is { } refusal)
+        {
+            refused = refusal;
+        }
+
+        var resend = new SendAttempt(refused.Attempt.TransferId, EarlierAttempt: true, RetriesRefusedAttempt: true);
+        try
+        {
+            return await sendOnce(resend, ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!resend.StartCallBegan)
+        {
+            // The resend never went out, so only the operators can show what the refused call did.
+            var outcome = await lookUp(
+                refused.Attempt with { RefusedForUnavailableLeaf = false, RefusedOnRequest = false },
+                FailedSendLookup.LateCopy,
+                ct).ConfigureAwait(false);
+            return outcome.Kind switch
+            {
+                FailedSendOutcomeKind.Committed => toModel(outcome.Transfer!),
+                FailedSendOutcomeKind.NotSent => throw Rethrow(refused.Error),
+                _ => throw new SparkSendOutcomeUnknownException(Operation, refused.Attempt.TransferId, refused.Error),
+            };
+        }
+    }
+
+    /// <summary>One attempt to send under a transfer id.</summary>
+    /// <param name="TransferId">The id, in canonical form.</param>
+    /// <param name="EarlierAttempt">
+    /// The id may carry an earlier attempt: the caller chose it, or this attempt resends a refused
+    /// one. Its failure is then always looked up, and no refusal of it says anything.
+    /// </param>
+    /// <param name="RetriesRefusedAttempt">
+    /// This attempt resends one the operators refused: a late copy of that one could commit, so
+    /// either transfer under the id is this payment, and only the sender is matched.
+    /// </param>
+    internal sealed record SendAttempt(string TransferId, bool EarlierAttempt, bool RetriesRefusedAttempt = false)
+    {
+        /// <summary>The attempt's <c>start_transfer_v2</c> call began: it may have reached the operators.</summary>
+        public bool StartCallBegan { get; set; }
+
+        /// <summary>
+        /// The coordinator refused the call for an unavailable leaf and no operator stored it: the
+        /// attempt and the refusal, for one resend under the same id.
+        /// </summary>
+        public (AttemptedSend Attempt, Exception Error)? RefusalLeavingNoRow { get; set; }
+    }
+
+    /// <summary>
+    /// What <paramref name="attempt"/> sends: each leaf to the receiver. An attempt that resends a
+    /// refused one is matched by its sender alone, since either transfer under the id would be
+    /// this payment.
+    /// </summary>
+    internal static AttemptedSend AttemptedSendOf(SendAttempt attempt, IEnumerable<string> leafIds, byte[] receiverIdentityPublicKey) =>
+        AttemptedSendOf(attempt, leafIds.ToDictionary(id => id, _ => receiverIdentityPublicKey, StringComparer.Ordinal), sparkInvoice: null);
+
+    /// <summary>
+    /// What <paramref name="attempt"/> sends: each leaf to its receiver, paying
+    /// <paramref name="sparkInvoice"/> if it names one.
+    /// </summary>
+    internal static AttemptedSend AttemptedSendOf(
+        SendAttempt attempt, IReadOnlyDictionary<string, byte[]> receiverByLeaf, string? sparkInvoice) =>
+        new(attempt.TransferId)
+        {
+            LeafReceivers = attempt.RetriesRefusedAttempt ? null : receiverByLeaf,
+            SparkInvoice = sparkInvoice,
+        };
+
+    /// <summary>
+    /// A transfer id in the operators' canonical form, lowercase and hyphenated: they answer with
+    /// that form, and refuse to send under the nil UUID.
+    /// </summary>
+    /// <exception cref="ArgumentException">Not a UUID, or the nil UUID.</exception>
+    internal static string CanonicalTransferId(string transferId)
+    {
+        if (!Guid.TryParseExact(transferId?.Trim(), "D", out var id) || id == Guid.Empty)
+        {
+            throw new ArgumentException("Transfer ID must be a UUID other than nil.", nameof(transferId));
+        }
+
+        return id.ToString("D");
+    }
+
+    /// <summary>
+    /// What became of a Spark send reported with <see cref="SparkSendOutcomeUnknownException"/>
+    /// (the reference SDK's <c>resolveSendOutcome</c>). Unlike <see cref="GetTransferAsync"/>,
+    /// which asks only the coordinator, it can tell a send that unwound from one still in flight,
+    /// once every other operator holds a row under its id.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="SendOutcomeKind.Unknown"/> means the operators cannot show either yet. A send that
+    /// some operator never stored stays unknown, since that operator could still take a copy of
+    /// the request: send the same payment again under the id to settle it. The wallet keeps no
+    /// record of what a send carried, so only the sender is checked: a reused id reads as whichever
+    /// send of this wallet holds it. A Lightning payment's swap commits before the invoice is paid,
+    /// so this refuses one: use <c>LightningService.GetLightningSendsByTransferIdAsync</c>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="transferId"/> is not a UUID, is the nil UUID, or names a Lightning payment.
+    /// </exception>
+    public static async Task<SendOutcome> ResolveSendOutcomeAsync(
+        this SparkWallet wallet,
+        string transferId,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        var id = CanonicalTransferId(transferId);
+        var outcome = await wallet.OutcomeOfFailedSendAsync(new AttemptedSend(id), FailedSendLookup.Default, ct).ConfigureAwait(false);
+        if (outcome.Transfer is { Type: TransferType.PreimageSwap })
+        {
+            throw new ArgumentException(
+                $"Transfer {id} is a Lightning payment: use GetLightningSendsByTransferIdAsync.", nameof(transferId));
+        }
+
+        return outcome.Kind switch
+        {
+            FailedSendOutcomeKind.Committed => new SendOutcome(SendOutcomeKind.Committed, TransferMapping.ToModel(outcome.Transfer!, wallet.IdentityPublicKey)),
+            FailedSendOutcomeKind.IdInUse => new SendOutcome(SendOutcomeKind.IdInUse, TransferMapping.ToModel(outcome.Transfer!, wallet.IdentityPublicKey)),
+            FailedSendOutcomeKind.NotSent => new SendOutcome(SendOutcomeKind.NotSent),
+
+            // A refusal alone does not show the send can never commit.
+            _ => new SendOutcome(SendOutcomeKind.Unknown),
+        };
+    }
+
+    /// <summary>What the operators show for a failed send's id, from the coordinator and every other operator.</summary>
+    internal static Task<FailedSendOutcome> OutcomeOfFailedSendAsync(
+        this SparkWallet wallet,
+        AttemptedSend attempt,
+        FailedSendLookup config,
+        CancellationToken ct)
+    {
+        var coordinator = wallet.CoordinatorAddress;
+        var participants = wallet.Options.SigningOperators
+            .Select(o => o.Address)
+            .Where(a => !string.Equals(a, coordinator, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        return SendOutcomes.OutcomeOfFailedSendAsync(
+            attempt,
+            wallet.IdentityPublicKey,
+            coordinator,
+            participants,
+            (address, ids, token) => wallet.QueryOperatorTransfersAsync(address, ids, token),
+            config,
+            ct);
+    }
+
+    /// <summary>The transfers one operator holds under the given ids (<c>query_transfers_by_id</c>).</summary>
+    private static async Task<IReadOnlyList<Transfer>> QueryOperatorTransfersAsync(
+        this SparkWallet wallet,
+        string address,
+        IReadOnlyList<string> transferIds,
+        CancellationToken ct)
+    {
+        var client = wallet.GetSparkClient(address);
+        var headers = await wallet.GetAuthMetadataAsync(address, ct).ConfigureAwait(false);
+        var request = new QueryTransfersByIdRequest { Network = wallet.Options.ProtoNetwork() };
+        request.TransferIds.AddRange(transferIds);
+        var response = await client.query_transfers_by_idAsync(request, headers, cancellationToken: ct).ConfigureAwait(false);
+        return response.Transfers;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="attempt"/>'s <c>start_transfer_v2</c> call with <paramref name="start"/>,
+    /// and resolves its failure on the operators (<see cref="ResolveFailedStartAsync"/>).
+    /// </summary>
+    internal static async Task<Transfer> StartResolvingAsync(
+        SendAttempt attempt,
+        AttemptedSend attempted,
+        Func<CancellationToken, Task<Transfer>> start,
+        LookUpFailedSend lookUp,
+        Func<Transfer, SparkTransfer> toModel,
+        CancellationToken ct)
+    {
+        // A send cancelled before its request went out sent nothing.
+        ct.ThrowIfCancellationRequested();
+        attempt.StartCallBegan = true;
+        try
+        {
+            return await start(ct).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            return await ResolveFailedStartAsync(attempt, attempted, error, lookUp, toModel, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// What a failed start call did: the transfer when the send committed after all. Otherwise it
+    /// throws what the caller should see: the call's own error when the send never committed,
+    /// <see cref="SparkTransferIdInUseException"/>, or <see cref="SparkSendOutcomeUnknownException"/>.
+    /// A refusal that left no row is the call's own error, with the attempt's
+    /// <see cref="SendAttempt.RefusalLeavingNoRow"/> set for one resend.
+    /// </summary>
+    private static async Task<Transfer> ResolveFailedStartAsync(
+        SendAttempt attempt,
+        AttemptedSend attempted,
+        Exception error,
+        LookUpFailedSend lookUp,
+        Func<Transfer, SparkTransfer> toModel,
+        CancellationToken ct)
+    {
+        if (!SendOutcomes.SendMayHaveLeftTransfer(error, attempt.EarlierAttempt))
+        {
+            throw Rethrow(error);
+        }
+
+        // The caller stopped waiting: the call may have gone out, and only a lookup could show what
+        // it did.
+        if (ct.IsCancellationRequested)
+        {
+            throw new SparkSendOutcomeUnknownException(Operation, attempt.TransferId, error);
+        }
+
+        attempted = attempted with
+        {
+            RefusedForUnavailableLeaf = !attempt.EarlierAttempt && SendOutcomes.RefusedForUnavailableLeaf(error),
+            RefusedOnRequest = !attempt.EarlierAttempt && SendOutcomes.RefusedOnRequest(error),
+        };
+        var outcome = await lookUp(attempted, FailedSendLookup.Default, ct).ConfigureAwait(false);
+        switch (outcome.Kind)
+        {
+            case FailedSendOutcomeKind.Committed:
+                return outcome.Transfer!;
+            case FailedSendOutcomeKind.IdInUse:
+                throw new SparkTransferIdInUseException(Operation, attempt.TransferId, toModel(outcome.Transfer!), error);
+            case FailedSendOutcomeKind.NotSent:
+                throw Rethrow(error);
+            case FailedSendOutcomeKind.Refused:
+                attempt.RefusalLeavingNoRow = (attempted, error);
+                throw Rethrow(error);
+            default:
+                throw new SparkSendOutcomeUnknownException(Operation, attempt.TransferId, error);
+        }
+    }
+
+    /// <summary>Rethrows <paramref name="error"/> with its stack trace; the return only satisfies <c>throw</c>.</summary>
+    private static Exception Rethrow(Exception error)
+    {
+        ExceptionDispatchInfo.Throw(error);
+        return error;
     }
 
     /// <summary>Validate the arguments of a Spark transfer before any leaf is selected or swapped.</summary>
@@ -100,14 +425,45 @@ public static class TransferService
         }
     }
 
-    /// <summary>Transfer exactly <paramref name="selectedLeaves"/> to the receiver in one Spark transfer.</summary>
-    internal static async Task<SparkTransfer> TransferLeavesAsync(
+    /// <summary>
+    /// Transfer exactly <paramref name="selectedLeaves"/> to the receiver in one Spark transfer,
+    /// under <paramref name="attempt"/>'s id. A failed <c>start_transfer_v2</c> is resolved on the
+    /// operators (<see cref="ResolveFailedStartAsync"/>).
+    /// </summary>
+    internal static Task<SparkTransfer> TransferLeavesAsync(
         this SparkWallet wallet,
         IReadOnlyList<SparkLeaf> selectedLeaves,
         byte[] receiverIdentityPublicKey,
-        string? transferId,
+        SendAttempt attempt,
+        CancellationToken ct) =>
+        wallet.TransferLeavesAsync(
+            selectedLeaves,
+            selectedLeaves.ToDictionary(l => l.Id, _ => receiverIdentityPublicKey, StringComparer.Ordinal),
+            sparkInvoice: null,
+            attempt,
+            ct);
+
+    /// <summary>
+    /// Transfer exactly <paramref name="selectedLeaves"/>, each to its receiver in
+    /// <paramref name="receiverByLeaf"/>, in one Spark transfer under <paramref name="attempt"/>'s
+    /// id. Leaves that all go to one receiver are sent with <c>start_transfer_v2</c>, which can
+    /// carry the Spark invoice the transfer pays; leaves to several receivers are sent with
+    /// <c>start_transfer_v3</c>, which routes each leaf to its own receiver, as the reference
+    /// SDK's <c>transferV2</c> sends them. A failed start is resolved on the operators.
+    /// </summary>
+    internal static async Task<SparkTransfer> TransferLeavesAsync(
+        this SparkWallet wallet,
+        IReadOnlyList<SparkLeaf> selectedLeaves,
+        IReadOnlyDictionary<string, byte[]> receiverByLeaf,
+        string? sparkInvoice,
+        SendAttempt attempt,
         CancellationToken ct)
     {
+        var receivers = selectedLeaves
+            .Select(l => receiverByLeaf[l.Id])
+            .DistinctBy(Convert.ToHexString)
+            .ToList();
+
         var options = wallet.Options;
         var coordinatorClient = wallet.GetCoordinatorClient();
         var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
@@ -133,9 +489,9 @@ public static class TransferService
 
         // Encrypted per-SO tweak packages from the signer — no plaintext share material crosses
         // the wallet boundary.
-        transferId ??= Guid.NewGuid().ToString("D");
+        var transferId = attempt.TransferId;
         var leafDescriptors = selectedLeaves
-            .Select(l => new SendTweakLeafDescriptor(l.Id, receiverIdentityPublicKey))
+            .Select(l => new SendTweakLeafDescriptor(l.Id, receiverByLeaf[l.Id]))
             .ToList();
         var encryptedBatch = await wallet.Signer.BuildEncryptedSendTweaksAsync(
             leafDescriptors, soTargets, transferId, threshold, ct).ConfigureAwait(false);
@@ -160,7 +516,7 @@ public static class TransferService
             var (cpfpSequence, directSequence) = TimelockHelper.ComputeNextSequences(
                 node.RefundTx.ToByteArray(), Operation, leaf.Id);
             var refundTrio = TimelockHelper.LeafRefundTrio(
-                node, receiverIdentityPublicKey, networkStr, cpfpSequence, directSequence);
+                node, receiverByLeaf[leaf.Id], networkStr, cpfpSequence, directSequence);
 
             var cpfpCommitments = allCommitments[i].SigningNonceCommitments;
             var directCommitments = allCommitments[i + selectedLeaves.Count].SigningNonceCommitments;
@@ -206,22 +562,36 @@ public static class TransferService
             transferPackage.KeyTweakPackage.Add(soId, cipher);
         }
 
-        var response = await coordinatorClient.start_transfer_v2Async(
-            new StartTransferRequest
+        Func<CancellationToken, Task<Transfer>> start;
+            var request = new StartTransferRequest
             {
                 TransferId = transferId,
                 OwnerIdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
-                ReceiverIdentityPublicKey = ByteString.CopyFrom(receiverIdentityPublicKey),
+                ReceiverIdentityPublicKey = ByteString.CopyFrom(receivers[0]),
                 ExpiryTime = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(
                     DateTimeOffset.UtcNow + TransferExpiry),
                 TransferPackage = transferPackage,
-            },
-            headers,
-            cancellationToken: ct).ConfigureAwait(false);
+            };
+            start = async token =>
+            {
+                var response = await coordinatorClient.start_transfer_v2Async(request, headers, cancellationToken: token).ConfigureAwait(false);
+                return response.Transfer
+                    ?? throw new SparkUntrustedResponseException(Operation, "start_transfer_v2 returned no transfer.");
+            };
 
-        return TransferMapping.ToModel(
-            response.Transfer ?? throw new SparkUntrustedResponseException(Operation, "start_transfer_v2 returned no transfer."),
-            wallet.IdentityPublicKey);
+        var attempted = AttemptedSendOf(
+            attempt,
+            selectedLeaves.ToDictionary(l => l.Id, l => receiverByLeaf[l.Id], StringComparer.Ordinal),
+            sparkInvoice);
+
+        var transfer = await StartResolvingAsync(
+            attempt,
+            attempted,
+            start,
+            wallet.OutcomeOfFailedSendAsync,
+            t => TransferMapping.ToModel(t, wallet.IdentityPublicKey),
+            ct).ConfigureAwait(false);
+        return TransferMapping.ToModel(transfer, wallet.IdentityPublicKey);
     }
 
     /// <summary>

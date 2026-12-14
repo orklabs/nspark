@@ -18,7 +18,7 @@ to Spark Signing Operators (SOs) and the Spark Service Provider (SSP).
 │   ├─ GrpcConnectionPool  (one channel per Signing Operator)         │
 │   ├─ SparkAuthenticator  (token cache, TTL + LRU eviction)          │
 │   ├─ ServerTimeSync                                                 │
-│   └─ ILoggerFactory, ActivitySource, Meter, Polly pipeline          │
+│   └─ ILoggerFactory, ActivitySource, Meter                          │
 └─────────────────────────────────────────────────────────────────────┘
                                   │
              await CreateWalletAsync(mnemonic | ISparkSigner)
@@ -87,8 +87,8 @@ Everything you write code against lives in three namespaces:
 - `NSpark.Exceptions` — `SparkException` and its subclasses.
 - `NSpark.Diagnostics` — `SparkActivitySource`, `SparkMeter`, `LogEvents`,
   `Sensitive<T>`.
-- `NSpark.Connection` — `SparkResiliencePolicies` (Polly v8 pipeline) only.
-  Everything else under that namespace is `internal`.
+- `NSpark.Connection` — `SparkResiliencePolicies` (Polly v8 pipeline,
+  obsolete) only. Everything else under that namespace is `internal`.
 - `NSpark.Hosting` — `SparkHostedService`.
 
 Generated protobuf types under `NSpark.Proto*` are deliberately `internal`.
@@ -140,25 +140,28 @@ The operator transport follows the reference SDK's connection manager:
    subscription is a long-lived stream without one.
 2. **Retry** — the channel's service config retries UNAVAILABLE and
    CANCELLED, up to 3 attempts with 1 s → 10 s backoff; this is how a pooled
-   connection the operator closed heals. The authentication service is not
-   retried by the transport (a retried `verify_challenge` would re-send a
-   consumed challenge), nor is the event subscription, which reconnects by
-   itself.
-3. **Idempotency** — operations the transport may retry after the operators
+   connection the operator closed heals. Not retried by the transport: the
+   authentication service (a retried `verify_challenge` would re-send a
+   consumed challenge), the event subscription, which reconnects by itself,
+   and `start_transfer_v2`, which hands a Spark send's leaves over. A copy of
+   that call may still commit after it failed, so a failed send is looked up
+   on every operator under its transfer id instead (the reference SDK's
+   send-outcome resolution; see [`error-handling.md`](error-handling.md)).
+5. **Idempotency** — operations the transport may retry after the operators
    applied them carry an `x-idempotency-key`: leaf renewals (the txid of the
    refund being replaced), Lightning preimage swaps (the transfer id) and
    keyed token transfers.
-4. **Message size** — 20 MB, as in the reference SDK; node queries are paged
+6. **Message size** — 20 MB, as in the reference SDK; node queries are paged
    at the operators' 100 per page.
 
 SSP requests are retried up to 5 more times, 1 s doubling to 10 s, on HTTP
 502/503/504 and on a failed connection.
 
-`SparkResiliencePolicies.Build(timeout, maxRetries)` assembles a Polly v8
-pipeline for your own calls around NSpark (it is not wired into the
-operator transport). See [`error-handling.md`](error-handling.md) for the
-retryability matrix and how `SparkConnectionException.IsRetryable` maps to
-gRPC status codes.
+`SparkResiliencePolicies.Build(timeout, maxRetries)`, a Polly v8 pipeline for
+your own calls around NSpark, is obsolete: retrying an operation that moves
+funds can pay twice. See [`error-handling.md`](error-handling.md) for what
+NSpark retries itself, how to retry a send safely, and how
+`SparkConnectionException.IsRetryable` maps to gRPC status codes.
 
 ## Observability
 

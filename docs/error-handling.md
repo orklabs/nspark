@@ -23,6 +23,8 @@ SparkException (abstract)
 ├── SparkSspException                  retryable on HTTP 502/503/504 — the SSP refused a request
 ├── SparkLeafTimelockExhaustedException  not retryable — renew the leaf first
 ├── SparkTransferException
+├── SparkSendOutcomeUnknownException  never retry under a new id — resolve it, or resend under its TransferId
+├── SparkTransferIdInUseException     not retryable — another committed send holds the id
 ├── SparkDepositException
 └── SparkWithdrawalException
 ```
@@ -47,7 +49,11 @@ Calls to the Signing Operators made by wallet operations can also surface
 `Grpc.Core.RpcException` with the operator's status. By then the transport
 has already retried UNAVAILABLE and CANCELLED (3 attempts, 1 s → 10 s) and
 re-issued a call rejected as UNAUTHENTICATED with a fresh session token (3
-attempts); every unary call has a 60 s deadline.
+attempts); every unary call has a 60 s deadline. The one exception is
+`start_transfer_v2`, the call that hands a Spark send's leaves over: it goes
+out once, because a copy of a call that failed may still arrive and commit.
+A send that fails there is looked up instead (see
+[Sends whose outcome is unknown](#sends-whose-outcome-is-unknown)).
 
 ## What's retryable?
 
@@ -67,10 +73,75 @@ gRPC status codes:
 | `InvalidArgument` | ❌ | Bad input |
 | `FailedPrecondition` | ❌ | Server-side state mismatch |
 
-Polly v8 (see `NSpark.Connection.SparkResiliencePolicies`) ships a default
-pipeline that handles the retryable codes with exponential backoff + jitter,
-for your own calls around NSpark; the operator transport has its own retry
-policy (above) and does not go through it.
+`NSpark.Connection.SparkResiliencePolicies`, a Polly v8 pipeline for your own
+calls around NSpark, is obsolete: a pipeline that retries an operation which
+moves funds can pay twice when the first attempt committed after all. NSpark
+already retries what is safe to retry (above). Retry a send only under the
+same transfer id, as the next section shows.
+
+## Sends whose outcome is unknown
+
+A failed call does not always mean the payment did not happen: the operators
+may have committed it before the error reached the wallet. When `SendAsync`
+cannot tell, NSpark asks every operator what they hold under the send's
+transfer id, as the reference SDK does, and acts on the answer:
+
+- committed by this send: `SendAsync` returns the transfer;
+- nothing under the id, and the operators show the send cannot commit: the
+  original error is rethrown, and paying again is safe;
+- committed by another send of this wallet under the same id:
+  `SparkTransferIdInUseException`, carrying that transfer;
+- anything else: `SparkSendOutcomeUnknownException`, carrying the transfer id.
+
+A send the operators refused without storing anything under its id, such as
+one whose leaf another request had just taken, goes out once more under the
+same id with freshly selected leaves before it is reported. Cancelling `ct`
+after the transfer request has gone out also ends in
+`SparkSendOutcomeUnknownException`.
+
+Give each payment its own transfer id and store it with the payment before
+sending, so that a crash or an unknown outcome can be settled later:
+
+```csharp
+var transferId = Guid.NewGuid().ToString("D");
+// Store transferId with the payment first.
+try
+{
+    var transfer = await wallet.SendAsync(receiverSparkAddress, amountSats, transferId, ct);
+}
+catch (SparkSendOutcomeUnknownException ex)
+{
+    // The send may still complete. Do not pay again under a new id, or over
+    // another rail, until the operators show this one did not happen.
+    var outcome = await wallet.ResolveSendOutcomeAsync(ex.TransferId, ct);
+    switch (outcome.Kind)
+    {
+        case SendOutcomeKind.Committed:
+            // Paid: outcome.Transfer.
+            break;
+        case SendOutcomeKind.NotSent:
+            // Never happened: pay again, under a new id.
+            break;
+        case SendOutcomeKind.IdInUse:
+            // Another committed send of this wallet holds the id:
+            // outcome.Transfer. Check it before paying again.
+            break;
+        default:
+            // Unknown: check again later, or send the same payment again
+            // under ex.TransferId, which the operators commit at most once.
+            break;
+    }
+}
+catch (SparkTransferIdInUseException ex)
+{
+    // Another committed send of this wallet holds the id: ex.Transfer.
+    // Check it before paying again.
+}
+```
+
+`ResolveSendOutcomeAsync` checks only the sender, since the wallet keeps no
+record of what a send carried, and refuses a Lightning payment's id: use
+`GetLightningSendsByTransferIdAsync` for those.
 
 ## Pattern for callers
 
