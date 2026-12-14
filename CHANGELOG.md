@@ -50,6 +50,18 @@ will be reflected here.
   package, which ships its complete schema as a compiled descriptor set. The GitHub mirror
   stopped receiving code at `0b3a32a` (reference 0.10.0).
 
+The reference SDK's wallet features (Phase 3 of the plan), each tested against an in-process
+operator stand-in and, where no funds move, against mainnet:
+
+- **Webhooks.** `RegisterWebhookAsync(url, secret, eventTypes)` asks the SSP to call an HTTPS
+  URL when a Lightning receive, a Lightning send, a cooperative exit or a static deposit
+  finishes. `ListWebhooksAsync` lists them and `DeleteWebhookAsync` deletes one. These are the
+  reference SDK's `registerSparkWalletWebhook` and its siblings.
+  `SparkWebhookSignature.IsValid(secret, body, signature)` checks a delivery's
+  `X-Spark-Signature` header, which is the hex HMAC-SHA256 of the raw body under the secret. It
+  compares in constant time. `CreateSecret()` makes a secret. The reference SDK has no such
+  check.
+
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key
   tweak (status RETURNED) are the wallet's, as in the reference SDK. (A send given back before

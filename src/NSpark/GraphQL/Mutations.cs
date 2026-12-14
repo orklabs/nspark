@@ -2,6 +2,22 @@ namespace NSpark.GraphQL;
 
 internal static class Mutations
 {
+    public const string RegisterWalletWebhook = """
+        mutation RegisterSparkWalletWebhook($input: RegisterSparkWalletWebhookInput!) {
+            register_wallet_webhook(input: $input) {
+                webhook_id
+            }
+        }
+        """;
+
+    public const string DeleteWalletWebhook = """
+        mutation DeleteSparkWalletWebhook($input: DeleteSparkWalletWebhookInput!) {
+            delete_wallet_webhook(input: $input) {
+                success
+            }
+        }
+        """;
+
     public const string GetChallenge = """
         mutation GetChallenge($public_key: PublicKey!) {
             get_challenge(input: { public_key: $public_key }) {

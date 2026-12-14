@@ -38,6 +38,18 @@ internal static class Queries
         }
         """;
 
+    public const string ListWalletWebhooks = """
+        query ListSparkWalletWebhooks {
+            wallet_webhooks {
+                webhooks {
+                    webhook_id
+                    url
+                    event_types
+                }
+            }
+        }
+        """;
+
     public const string LightningSendFeeEstimate = """
         query LightningSendFeeEstimate($encoded_invoice: String!, $amount_sats: Long) {
             lightning_send_fee_estimate(input: {

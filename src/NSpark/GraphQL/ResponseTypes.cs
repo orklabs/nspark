@@ -161,3 +161,27 @@ internal sealed record UserRequestData(
 internal sealed record CurrencyAmountData(
     [property: JsonPropertyName("original_value")] long OriginalValue,
     [property: JsonPropertyName("original_unit")] string? OriginalUnit);
+
+// wallet webhooks
+internal sealed record RegisterWalletWebhookResponse(
+    [property: JsonPropertyName("register_wallet_webhook")] RegisterWalletWebhookData? RegisterWalletWebhook);
+
+internal sealed record RegisterWalletWebhookData(
+    [property: JsonPropertyName("webhook_id")] string? WebhookId);
+
+internal sealed record DeleteWalletWebhookResponse(
+    [property: JsonPropertyName("delete_wallet_webhook")] DeleteWalletWebhookData? DeleteWalletWebhook);
+
+internal sealed record DeleteWalletWebhookData(
+    [property: JsonPropertyName("success")] bool Success);
+
+internal sealed record ListWalletWebhooksResponse(
+    [property: JsonPropertyName("wallet_webhooks")] WalletWebhooksData? WalletWebhooks);
+
+internal sealed record WalletWebhooksData(
+    [property: JsonPropertyName("webhooks")] List<WalletWebhookData>? Webhooks);
+
+internal sealed record WalletWebhookData(
+    [property: JsonPropertyName("webhook_id")] string WebhookId,
+    [property: JsonPropertyName("url")] string Url,
+    [property: JsonPropertyName("event_types")] List<string>? EventTypes);

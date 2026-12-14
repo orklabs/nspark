@@ -1207,3 +1207,42 @@ static NSpark.Models.SendOutcome.operator !=(NSpark.Models.SendOutcome? left, NS
 static NSpark.Models.SendOutcome.operator ==(NSpark.Models.SendOutcome? left, NSpark.Models.SendOutcome? right) -> bool
 static NSpark.Services.TransferService.ResolveSendOutcomeAsync(this NSpark.SparkWallet! wallet, string! transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SendOutcome!>!
 static NSpark.Services.TransferService.SendAsync(this NSpark.SparkWallet! wallet, string! receiverSparkAddress, long amountSats, string? transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!
+NSpark.Models.SparkWebhook
+NSpark.Models.SparkWebhook.<Clone>$() -> NSpark.Models.SparkWebhook!
+NSpark.Models.SparkWebhook.Deconstruct(out string! WebhookId, out string! Url, out System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkWebhookEventType>! EventTypes) -> void
+NSpark.Models.SparkWebhook.Equals(NSpark.Models.SparkWebhook? other) -> bool
+NSpark.Models.SparkWebhook.EventTypes.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkWebhookEventType>!
+NSpark.Models.SparkWebhook.EventTypes.init -> void
+NSpark.Models.SparkWebhook.SparkWebhook(string! WebhookId, string! Url, System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkWebhookEventType>! EventTypes) -> void
+NSpark.Models.SparkWebhook.Url.get -> string!
+NSpark.Models.SparkWebhook.Url.init -> void
+NSpark.Models.SparkWebhook.WebhookId.get -> string!
+NSpark.Models.SparkWebhook.WebhookId.init -> void
+NSpark.Models.SparkWebhookEventType
+NSpark.Models.SparkWebhookEventType.Equals(NSpark.Models.SparkWebhookEventType other) -> bool
+NSpark.Models.SparkWebhookEventType.Name.get -> string!
+NSpark.Models.SparkWebhookEventType.SparkWebhookEventType() -> void
+NSpark.Models.SparkWebhookEventType.SparkWebhookEventType(string! name) -> void
+NSpark.Services.SparkWebhookSignature
+NSpark.Services.WebhookService
+const NSpark.Services.SparkWebhookSignature.HeaderName = "X-Spark-Signature" -> string!
+const NSpark.Services.WebhookService.MinimumSecretLength = 16 -> int
+override NSpark.Models.SparkWebhook.Equals(object? obj) -> bool
+override NSpark.Models.SparkWebhook.GetHashCode() -> int
+override NSpark.Models.SparkWebhook.ToString() -> string!
+override NSpark.Models.SparkWebhookEventType.GetHashCode() -> int
+override NSpark.Models.SparkWebhookEventType.ToString() -> string!
+static NSpark.Models.SparkWebhook.operator !=(NSpark.Models.SparkWebhook? left, NSpark.Models.SparkWebhook? right) -> bool
+static NSpark.Models.SparkWebhook.operator ==(NSpark.Models.SparkWebhook? left, NSpark.Models.SparkWebhook? right) -> bool
+static NSpark.Models.SparkWebhookEventType.CoopExitFinished.get -> NSpark.Models.SparkWebhookEventType
+static NSpark.Models.SparkWebhookEventType.LightningReceiveFinished.get -> NSpark.Models.SparkWebhookEventType
+static NSpark.Models.SparkWebhookEventType.LightningSendFinished.get -> NSpark.Models.SparkWebhookEventType
+static NSpark.Models.SparkWebhookEventType.StaticDepositFinished.get -> NSpark.Models.SparkWebhookEventType
+static NSpark.Models.SparkWebhookEventType.operator !=(NSpark.Models.SparkWebhookEventType left, NSpark.Models.SparkWebhookEventType right) -> bool
+static NSpark.Models.SparkWebhookEventType.operator ==(NSpark.Models.SparkWebhookEventType left, NSpark.Models.SparkWebhookEventType right) -> bool
+static NSpark.Services.SparkWebhookSignature.CreateSecret() -> string!
+static NSpark.Services.SparkWebhookSignature.IsValid(string! secret, System.ReadOnlySpan<byte> body, string? signature) -> bool
+static NSpark.Services.WebhookService.DeleteWebhookAsync(this NSpark.SparkWallet! wallet, string! webhookId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+static NSpark.Services.WebhookService.ListWebhooksAsync(this NSpark.SparkWallet! wallet, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkWebhook!>!>!
+static NSpark.Services.WebhookService.RegisterWebhookAsync(this NSpark.SparkWallet! wallet, System.Uri! url, string! secret, System.Collections.Generic.IReadOnlyCollection<NSpark.Models.SparkWebhookEventType>! eventTypes, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+~override NSpark.Models.SparkWebhookEventType.Equals(object obj) -> bool
