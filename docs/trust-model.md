@@ -75,6 +75,7 @@ Lightspark's key by mistake — those operations throw before any leaf moves.
 | Coordinator injecting an operator | The operator list it reports must match the configuration; secret shares are only encrypted to configured identity keys. |
 | Coordinator altering a token transaction | The final transaction must be the partial one signed (protohash-compared, with the server-set fields only). |
 | Sender planting a transfer the wallet refuses | The sender's signature on every leaf is verified before a claim; a transfer that fails is recorded and skipped, and never blocks the others. |
+| Coordinator returning another deposit tree | A deposit claim's root must hold the deposit's value under the address's verifying key. |
 | Forged webhook deliveries | `SparkWebhookSignature.IsValid` checks the HMAC-SHA256 signature in constant time; confirm with a lookup before crediting. |
 | Operators misreporting token history | Each V3 history record must hash to its transaction hash. |
 | Hostile amounts and transactions | Reported amounts are capped at the bitcoin supply; every transaction from an operator, the SSP or a block explorer is parsed with bounds checks, and a deposit transaction must hash to its txid. |

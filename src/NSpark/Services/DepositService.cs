@@ -76,6 +76,7 @@ public static class DepositService
     /// wallet's deposit addresses; an explicit index must pay one of them.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="SparkUntrustedResponseException">The operators' root node does not hold the deposit under the address's key.</exception>
     public static async Task ClaimDepositAsync(
         this SparkWallet wallet,
         string depositTxId,
@@ -83,22 +84,106 @@ public static class DepositService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        var options = wallet.Options;
-        var client = wallet.GetCoordinatorClient();
-        var networkStr = FrostSigningHelper.GetNetworkString(options.Network);
 
         // The deposit transaction, checked to be the one asked for.
         var depositTx = await wallet.FetchDepositTransactionAsync(depositTxId, ct).ConfigureAwait(false);
-        var rawTx = depositTx.Serialize(includeWitness: true);
 
         // Every unused deposit address, and the output that pays one of them.
-        var candidates = (await wallet.QueryAllUnusedDepositAddressesAsync(ct).ConfigureAwait(false))
+        var candidates = await UnusedLeafDepositAddressesAsync(wallet, ct).ConfigureAwait(false);
+        var (outputIndex, matchedAddress) = DepositHelpers.MatchDepositOutput(
+            depositTx, candidates.Select(c => c.DepositAddress), vout, wallet.Options.Network);
+        var depositInfo = candidates.First(c => string.Equals(c.DepositAddress, matchedAddress, StringComparison.Ordinal));
+        await CreateTreeRootAsync(wallet, depositTx, outputIndex, depositInfo, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The reference SDK's <c>advancedDeposit</c>: claims a deposit before it is broadcast, so the
+    /// operators co-sign the leaf's refund before the funds leave the paying wallet. Pass the
+    /// deposit transaction, signed or not, that pays one or more of this wallet's unused
+    /// single-use deposit addresses; once this returns, sign it (if it is not yet) and broadcast it.
+    /// The leaves turn <c>AVAILABLE</c> once the deposit has enough confirmations.
+    /// </summary>
+    /// <remarks>
+    /// Signing must not change the transaction id: spend only segwit outputs, whose signatures
+    /// go in the witness, which the id does not commit to.
+    /// </remarks>
+    /// <param name="wallet">The wallet the deposit pays.</param>
+    /// <param name="transactionHex">The deposit transaction's raw hex.</param>
+    /// <param name="ct">Cancels the claim.</param>
+    /// <returns>One leaf per output that pays one of the wallet's unused deposit addresses, as the operators report it.</returns>
+    /// <exception cref="SparkConfigurationException">
+    /// The transaction cannot be parsed, or no output pays one of this wallet's unused deposit addresses.
+    /// </exception>
+    /// <exception cref="SparkUntrustedResponseException">The operators' leaf is not the one the deposit makes.</exception>
+    public static async Task<IReadOnlyList<SparkLeaf>> AdvancedDepositAsync(
+        this SparkWallet wallet,
+        string transactionHex,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        RawTransaction depositTx;
+        try
+        {
+            depositTx = RawTransaction.ParseHex(transactionHex, "deposit tx");
+        }
+        catch (SparkUntrustedResponseException ex)
+        {
+            throw new SparkConfigurationException("deposit.advanced", "The deposit transaction is not a raw transaction in hex.", ex);
+        }
+
+        var candidates = await UnusedLeafDepositAddressesAsync(wallet, ct).ConfigureAwait(false);
+        var byScript = new Dictionary<string, DepositAddressQueryResult>(StringComparer.Ordinal);
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                byScript[Convert.ToHexString(CoopExitValidator.ScriptPubKeyFor(candidate.DepositAddress, wallet.Options.Network).ToBytes())] = candidate;
+            }
+            catch (SparkConfigurationException)
+            {
+                // Not an address on this network: no output can pay it.
+            }
+        }
+
+        var leaves = new List<SparkLeaf>();
+        for (var i = 0; i < depositTx.Outputs.Count; i++)
+        {
+            if (byScript.TryGetValue(Convert.ToHexString(depositTx.Outputs[i].ScriptPubKey), out var depositInfo))
+            {
+                var node = await CreateTreeRootAsync(wallet, depositTx, (uint)i, depositInfo, ct).ConfigureAwait(false);
+                leaves.Add(new SparkLeaf(node.Id, node.TreeId, (long)node.Value, node.Status) { Node = node });
+            }
+        }
+
+        return leaves.Count > 0
+            ? leaves
+            : throw new SparkConfigurationException(
+                "deposit.advanced", $"No output of {depositTx.TxidHex} pays one of this wallet's unused deposit addresses.");
+    }
+
+    /// <summary>The wallet's unused single-use deposit addresses that name their leaf.</summary>
+    private static async Task<List<DepositAddressQueryResult>> UnusedLeafDepositAddressesAsync(SparkWallet wallet, CancellationToken ct) =>
+        (await wallet.QueryAllUnusedDepositAddressesAsync(ct).ConfigureAwait(false))
             .Where(d => d.HasLeafId && !string.IsNullOrEmpty(d.LeafId))
             .ToList();
-        var (outputIndex, matchedAddress) = DepositHelpers.MatchDepositOutput(
-            depositTx, candidates.Select(c => c.DepositAddress), vout, options.Network);
-        var depositInfo = candidates.First(c => string.Equals(c.DepositAddress, matchedAddress, StringComparison.Ordinal));
 
+    /// <summary>
+    /// Creates the tree of a deposit to <paramref name="depositInfo"/> in output
+    /// <paramref name="outputIndex"/> of <paramref name="depositTx"/> (the reference SDK's
+    /// <c>createTreeRoot</c>): signs the root and its initial refunds, and returns the operators'
+    /// root node, checked to hold the deposit under the address's key.
+    /// </summary>
+    private static async Task<TreeNode> CreateTreeRootAsync(
+        SparkWallet wallet,
+        RawTransaction depositTx,
+        uint outputIndex,
+        DepositAddressQueryResult depositInfo,
+        CancellationToken ct)
+    {
+        var options = wallet.Options;
+        var client = wallet.GetCoordinatorClient();
+        var networkStr = FrostSigningHelper.GetNetworkString(options.Network);
+        var rawTx = depositTx.Serialize(includeWitness: true);
         var leafId = depositInfo.LeafId;
         var verifyingKey = depositInfo.VerifyingPublicKey.ToByteArray();
 
@@ -158,7 +243,7 @@ public static class DepositService
         var utxo = outpoint.ToUtxo(options.ProtoNetwork());
         utxo.RawTx = ByteString.CopyFrom(rawTx);
 
-        await client.finalize_deposit_tree_creationAsync(
+        var response = await client.finalize_deposit_tree_creationAsync(
             new FinalizeDepositTreeCreationRequest
             {
                 IdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
@@ -169,6 +254,28 @@ public static class DepositService
             },
             headers,
             cancellationToken: ct).ConfigureAwait(false);
+
+        return CheckedRoot(response.RootNode, depositTx.OutputAt(outputIndex).Value, verifyingKey, "deposit.claim");
+    }
+
+    /// <summary>
+    /// The operators' root node of a deposit tree, checked to hold <paramref name="valueSats"/>
+    /// under <paramref name="verifyingKey"/>: the deposit address's key.
+    /// </summary>
+    internal static TreeNode CheckedRoot(TreeNode? node, ulong valueSats, byte[] verifyingKey, string operation)
+    {
+        if (node is null)
+        {
+            throw new SparkUntrustedResponseException(operation, "The operators returned no root node.");
+        }
+
+        if (node.Value != valueSats || !node.VerifyingPublicKey.Span.SequenceEqual(verifyingKey))
+        {
+            throw new SparkUntrustedResponseException(
+                operation, $"The operators' root node holds {node.Value} sats or another key; the deposit makes {valueSats} sats under the address's key.");
+        }
+
+        return node;
     }
 
     /// <summary>

@@ -854,6 +854,47 @@ public class ReferenceFeatureIntegrationTests
             ct);
     }
 
+    /// <summary>
+    /// Claims two or more confirmed deposits to one of a test wallet's single-use deposit
+    /// addresses as one leaf. Opt-in (<c>NSPARK_TEST_MULTI_UTXO_DEPOSIT=A|B</c>): it needs two
+    /// on-chain deposits to one address from <c>GetDepositAddressAsync</c> first.
+    /// </summary>
+    [Test, Explicit("Opt-in: NSPARK_TEST_MULTI_UTXO_DEPOSIT=A|B; needs two on-chain deposits to one single-use deposit address")]
+    [CancelAfter(600_000)]
+    public async Task Deposits_to_one_single_use_address_are_claimed_as_one_leaf(CancellationToken ct)
+    {
+        var which = TestSecrets.TryGet("NSPARK_TEST_MULTI_UTXO_DEPOSIT");
+        if (which is not ("A" or "B"))
+        {
+            Assert.Inconclusive("Set NSPARK_TEST_MULTI_UTXO_DEPOSIT=A or B to claim deposits to one of that wallet's single-use addresses.");
+            return;
+        }
+
+        var wallet = await _client.CreateWalletAsync(which == "A" ? TestSecrets.MnemonicA : TestSecrets.MnemonicB);
+        foreach (var address in await wallet.QueryUnusedDepositAddressesAsync(ct: ct))
+        {
+            var utxos = await wallet.GetUtxosForDepositAddressAsync(address.Address, ct: ct);
+            if (utxos.Count < 2)
+            {
+                continue;
+            }
+
+            var txids = utxos.Select(u => u.Txid).Distinct(StringComparer.Ordinal).ToList();
+            TestContext.Out.WriteLine($"{address.Address}: claiming {string.Join(", ", txids)}");
+            var before = (await wallet.GetBalanceAsync(ct)).SatsBalance.Owned;
+            var leaf = await wallet.ClaimMultiUtxoDepositAsync(txids, ct);
+            TestContext.Out.WriteLine($"leaf {leaf.Id}: {leaf.ValueSats} sats, {leaf.Status}");
+            Assert.That(leaf.ValueSats, Is.GreaterThan(0));
+            await WaitForAsync(
+                async () => (await wallet.GetBalanceAsync(ct)).SatsBalance.Owned >= before + leaf.ValueSats,
+                "the leaf",
+                ct);
+            return;
+        }
+
+        Assert.Inconclusive("No single-use deposit address has two confirmed deposits yet.");
+    }
+
     [Test]
     [CancelAfter(120_000)]
     public async Task A_hodl_invoice_carries_the_callers_payment_hash_and_holds_no_htlc_until_paid(CancellationToken ct)

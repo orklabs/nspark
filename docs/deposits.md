@@ -77,6 +77,31 @@ transaction confirms, the leaf is `AVAILABLE` and shows up in
 `ClaimDepositAsync` returns `Task` (not `Task<…>`) — the leaf id was
 already returned to you in step 1.
 
+The tree root the operators return is checked before the claim counts as done. The root must
+exist, hold the deposit output's value, and carry the address's verifying key. Otherwise the
+claim throws `SparkUntrustedResponseException`.
+
+### Several deposits to one address, one leaf
+
+When several confirmed transactions paid the same single-use address, one claim can turn them
+into a single leaf:
+
+```csharp
+var leaf = await wallet.ClaimMultiUtxoDepositAsync(["txid1…", "txid2…"]);
+```
+
+The tree root spends every deposit output and pays their sum. The operators sign one FROST
+signature for each input. The claim follows the reference SDK's `claimMultiUtxoDeposit`. Each
+transaction must pay the same unused address of this wallet, and must hash to its txid.
+
+### A deposit built before broadcast
+
+`AdvancedDepositAsync(transactionHex)` takes the transaction that will fund the deposit, before
+it is signed or broadcast. It builds and signs the deposit tree for every output that pays one
+of the wallet's unused single-use addresses, then returns the leaves. This follows the
+reference SDK's `advancedDeposit`. The transaction is parsed locally and no explorer is asked.
+Broadcast it once the call returns: the leaves are then backed by an exit path from the start.
+
 ### Querying unused deposit addresses
 
 If your application crashes or restarts between step 1 and step 4, you

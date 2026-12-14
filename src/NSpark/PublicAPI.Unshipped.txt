@@ -2093,6 +2093,7 @@ NSpark.Models.InstantStaticDepositQuote.TransactionId.get -> string!
 NSpark.Models.InstantStaticDepositQuote.TransactionId.init -> void
 NSpark.Services.HtlcService
 NSpark.Services.InstantStaticDepositService
+NSpark.Services.MultiUtxoDepositService
 NSpark.Signer.ISparkSigner.ComputeHtlcPreimageAsync(System.Guid transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
 NSpark.Signer.SparkSigner.ComputeHtlcPreimageAsync(System.Guid transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
 NSpark.SparkConnection.CreateReadonlyClient() -> NSpark.SparkReadonlyClient!
@@ -2134,6 +2135,7 @@ static NSpark.Models.InstantStaticDepositPlan.operator !=(NSpark.Models.InstantS
 static NSpark.Models.InstantStaticDepositPlan.operator ==(NSpark.Models.InstantStaticDepositPlan? left, NSpark.Models.InstantStaticDepositPlan? right) -> bool
 static NSpark.Models.InstantStaticDepositQuote.operator !=(NSpark.Models.InstantStaticDepositQuote? left, NSpark.Models.InstantStaticDepositQuote? right) -> bool
 static NSpark.Models.InstantStaticDepositQuote.operator ==(NSpark.Models.InstantStaticDepositQuote? left, NSpark.Models.InstantStaticDepositQuote? right) -> bool
+static NSpark.Services.DepositService.AdvancedDepositAsync(this NSpark.SparkWallet! wallet, string! transactionHex, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkLeaf!>!>!
 static NSpark.Services.HtlcService.ClaimHtlcAsync(this NSpark.SparkWallet! wallet, string! preimage, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!
 static NSpark.Services.HtlcService.CreateHtlcAsync(this NSpark.SparkWallet! wallet, string! receiverSparkAddress, long amountSats, System.DateTimeOffset expiryTime, string? preimage = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!
 static NSpark.Services.HtlcService.CreateHtlcReceiverSpendTxAsync(this NSpark.SparkWallet! wallet, string! htlcTransaction, string! paymentHash, string! hashLockPublicKey, string! sequenceLockPublicKey, string! preimage, long satsPerVbyte, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
@@ -2143,3 +2145,4 @@ static NSpark.Services.HtlcService.QueryHtlcsAsync(this NSpark.SparkWallet! wall
 static NSpark.Services.InstantStaticDepositService.ClaimInstantStaticDepositAsync(this NSpark.SparkWallet! wallet, NSpark.Models.InstantStaticDepositQuote! quote, NSpark.Models.InstantStaticDepositPlan! plan, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
 static NSpark.Services.InstantStaticDepositService.GetInstantStaticDepositQuoteAsync(this NSpark.SparkWallet! wallet, string! transactionId, uint? outputIndex = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.InstantStaticDepositQuote!>!
 static NSpark.Services.LightningService.CreateLightningHodlInvoiceAsync(this NSpark.SparkWallet! wallet, long amountSats, string! paymentHash, string? memo = null, int? expirySecs = null, byte[]? receiverIdentityPublicKey = null, byte[]? descriptionHash = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.LightningInvoice!>!
+static NSpark.Services.MultiUtxoDepositService.ClaimMultiUtxoDepositAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IReadOnlyList<string!>! depositTxIds, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkLeaf!>!

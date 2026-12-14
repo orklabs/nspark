@@ -33,6 +33,11 @@ will be reflected here.
   reported once per subscription. The hosted operators serve mainnet and regtest under the same
   keys: the stream ignores transfers on the other network, and a claim refuses one
   (`SparkUntrustedResponseException`) before it decrypts anything.
+- **A deposit claim checks the tree root the operators return.** `ClaimDepositAsync` used to
+  return the coordinator's root node without checking it. The root must now exist, hold the
+  deposit output's value, and carry the deposit address's verifying key. Otherwise the claim
+  throws `SparkUntrustedResponseException`. The new deposit claims check their roots the same
+  way (see Added).
 
 ### Added
 - `ResolveSendOutcomeAsync(transferId)` (the reference SDK's `resolveSendOutcome`): what became
@@ -146,6 +151,14 @@ operator stand-in and, where no funds move, against mainnet:
 - **Instant static deposits.** `GetInstantStaticDepositQuoteAsync(txid, vout)` gets the SSP's
   offer to credit an unconfirmed deposit to a static address. `ClaimInstantStaticDepositAsync(
   quote, plan)` accepts one of its plans. The quote is checked against the deposit.
+- **More deposit claims.**
+  - `ClaimMultiUtxoDepositAsync(depositTxIds)` claims several confirmed deposits to one
+    single-use address as one leaf.
+  - `AdvancedDepositAsync(transactionHex)` builds the deposit trees before the transaction is
+    broadcast. It covers every output of an unsigned transaction that pays one of the wallet's
+    unused single-use addresses.
+  - `GetStaticDepositUtxosAsync(identityPublicKeyHex, …)` lists static deposit UTXOs by
+    identity, in pages.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,
