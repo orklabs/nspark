@@ -88,4 +88,40 @@ public class ReferenceFeatureIntegrationTests
             }
         }
     }
+
+    [Test]
+    [CancelAfter(120_000)]
+    public async Task A_viewer_key_is_granted_read_back_and_revoked(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA, account: IdleAccount);
+        var viewerHex = _client.DeriveIdentityPublicKeyHex(TestSecrets.MnemonicB, account: IdleAccount);
+        var before = await wallet.GetWalletSettingsAsync(ct);
+        TestContext.Out.WriteLine($"before: private {before.PrivateEnabled}, viewer {before.ViewerIdentityPublicKeyHex ?? "none"}");
+
+        try
+        {
+            var granted = await wallet.SetViewerIdentityPublicKeyAsync(viewerHex, ct);
+            Assert.That(granted.ViewerIdentityPublicKeyHex, Is.EqualTo(viewerHex));
+            Assert.That(granted.OwnerIdentityPublicKeyHex, Is.EqualTo(wallet.IdentityPublicKeyHex));
+            Assert.That(granted.PrivateEnabled, Is.EqualTo(before.PrivateEnabled), "granting a viewer leaves privacy as it is");
+
+            var read = await wallet.GetWalletSettingsAsync(ct);
+            Assert.That(read.ViewerIdentityPublicKeyHex, Is.EqualTo(viewerHex));
+
+            var cleared = await wallet.ClearViewerIdentityPublicKeyAsync(ct);
+            Assert.That(cleared.ViewerIdentityPublicKeyHex, Is.Null);
+            Assert.That((await wallet.GetWalletSettingsAsync(ct)).ViewerIdentityPublicKeyHex, Is.Null);
+        }
+        finally
+        {
+            if (before.ViewerIdentityPublicKeyHex is { } original)
+            {
+                await wallet.SetViewerIdentityPublicKeyAsync(original, CancellationToken.None);
+            }
+            else
+            {
+                await wallet.ClearViewerIdentityPublicKeyAsync(CancellationToken.None);
+            }
+        }
+    }
 }

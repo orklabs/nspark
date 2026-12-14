@@ -93,6 +93,46 @@ internal sealed class FakeOperatorState
     /// <summary>A state that accepts every token.</summary>
     public static FakeOperatorState Accepting() => new(_ => false);
 
+    private readonly Dictionary<string, Func<byte[], IMessage>> _answers = new(StringComparer.Ordinal);
+    private readonly List<(string Method, byte[] Payload)> _answered = [];
+
+    /// <summary>
+    /// Answer <paramref name="method"/> (of any service) with <paramref name="answer"/>, given the
+    /// request's bytes, ahead of the fake's own answer. An <see cref="RpcException"/> it throws is
+    /// sent as the call's status.
+    /// </summary>
+    internal void Answer(string method, Func<byte[], IMessage> answer)
+    {
+        lock (_gate)
+        {
+            _answers[method] = answer;
+        }
+    }
+
+    /// <summary>The requests <see cref="Answer"/> answered, as <typeparamref name="T"/>.</summary>
+    internal IReadOnlyList<T> Answered<T>(string method, MessageParser<T> parser)
+        where T : IMessage<T>
+    {
+        lock (_gate)
+        {
+            return _answered.Where(a => a.Method == method).Select(a => parser.ParseFrom(a.Payload)).ToList();
+        }
+    }
+
+    internal Func<byte[], IMessage>? AnswerFor(string method, byte[] payload)
+    {
+        lock (_gate)
+        {
+            if (!_answers.TryGetValue(method, out var answer))
+            {
+                return null;
+            }
+
+            _answered.Add((method, payload));
+            return answer;
+        }
+    }
+
     public Rejection RejectionMode { get; }
 
     /// <summary>What <c>generate_deposit_address</c> and <c>generate_static_deposit_address</c> hand out.</summary>
@@ -548,6 +588,18 @@ internal sealed class FakeOperatorHandler : HttpMessageHandler
         if (_state.NextCallFailure(method) is { } failure)
         {
             return Error(failure);
+        }
+
+        if (_state.AnswerFor(method, payload) is { } answer)
+        {
+            try
+            {
+                return Ok(answer(payload));
+            }
+            catch (RpcException ex)
+            {
+                return Error(ex.Status);
+            }
         }
 
         var idempotencyKey = Header(request, "x-idempotency-key");

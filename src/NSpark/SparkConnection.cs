@@ -137,6 +137,24 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
+    /// The identity public key (hex) that <see cref="CreateWalletAsync(string, int?, string?, CancellationToken)"/>
+    /// signs in as for <paramref name="mnemonic"/>, with the same default account. Pass it to
+    /// <c>SetViewerIdentityPublicKeyAsync</c> to grant that mnemonic's wallet read-only access. It is
+    /// HD-derived (<c>m/8797555'/account'/0'</c>), not the seed's own public key.
+    /// </summary>
+    /// <param name="mnemonic">The BIP-39 phrase.</param>
+    /// <param name="account">The account; by default 1, or 0 on regtest, as for a wallet.</param>
+    /// <param name="passphrase">Optional BIP-39 passphrase.</param>
+    /// <exception cref="Exceptions.SparkConfigurationException">The mnemonic fails BIP-39 validation.</exception>
+    public string DeriveIdentityPublicKeyHex(string mnemonic, int? account = null, string? passphrase = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(mnemonic);
+        var effectiveAccount = account ?? (_options.Network == SparkNetwork.Regtest ? 0 : 1);
+        var keys = Signer.KeyDerivation.FromMnemonic(mnemonic, effectiveAccount, passphrase);
+        return Convert.ToHexString(keys.IdentityKey.PrivateKey.PubKey.ToBytes()).ToLowerInvariant();
+    }
+
+    /// <summary>
     /// Create a wallet instance from an existing signer. Performs one round-trip to the
     /// signer to fetch and cache the identity and deposit public keys.
     /// </summary>

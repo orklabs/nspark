@@ -476,15 +476,12 @@ NSpark.Models.WalletBalance.TotalSats.get -> long
 NSpark.Models.WalletBalance.WalletBalance(NSpark.Models.SatsBalance! SatsBalance, System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenBalance!>! TokenBalances, System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkLeaf!>! Leaves) -> void
 NSpark.Models.WalletSettings
 NSpark.Models.WalletSettings.<Clone>$() -> NSpark.Models.WalletSettings!
-NSpark.Models.WalletSettings.Deconstruct(out string! OwnerIdentityPublicKeyHex, out bool PrivateEnabled, out string? MasterIdentityPublicKeyHex) -> void
 NSpark.Models.WalletSettings.Equals(NSpark.Models.WalletSettings? other) -> bool
 NSpark.Models.WalletSettings.MasterIdentityPublicKeyHex.get -> string?
-NSpark.Models.WalletSettings.MasterIdentityPublicKeyHex.init -> void
 NSpark.Models.WalletSettings.OwnerIdentityPublicKeyHex.get -> string!
 NSpark.Models.WalletSettings.OwnerIdentityPublicKeyHex.init -> void
 NSpark.Models.WalletSettings.PrivateEnabled.get -> bool
 NSpark.Models.WalletSettings.PrivateEnabled.init -> void
-NSpark.Models.WalletSettings.WalletSettings(string! OwnerIdentityPublicKeyHex, bool PrivateEnabled, string? MasterIdentityPublicKeyHex = null) -> void
 NSpark.Models.WithdrawAllQuote
 NSpark.Models.WithdrawAllQuote.<Clone>$() -> NSpark.Models.WithdrawAllQuote!
 NSpark.Models.WithdrawAllQuote.CoversFee.get -> bool
@@ -1246,3 +1243,10 @@ static NSpark.Services.WebhookService.DeleteWebhookAsync(this NSpark.SparkWallet
 static NSpark.Services.WebhookService.ListWebhooksAsync(this NSpark.SparkWallet! wallet, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkWebhook!>!>!
 static NSpark.Services.WebhookService.RegisterWebhookAsync(this NSpark.SparkWallet! wallet, System.Uri! url, string! secret, System.Collections.Generic.IReadOnlyCollection<NSpark.Models.SparkWebhookEventType>! eventTypes, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
 ~override NSpark.Models.SparkWebhookEventType.Equals(object obj) -> bool
+NSpark.Models.WalletSettings.Deconstruct(out string! OwnerIdentityPublicKeyHex, out bool PrivateEnabled, out string? ViewerIdentityPublicKeyHex) -> void
+NSpark.Models.WalletSettings.ViewerIdentityPublicKeyHex.get -> string?
+NSpark.Models.WalletSettings.ViewerIdentityPublicKeyHex.init -> void
+NSpark.Models.WalletSettings.WalletSettings(string! OwnerIdentityPublicKeyHex, bool PrivateEnabled, string? ViewerIdentityPublicKeyHex = null) -> void
+NSpark.SparkConnection.DeriveIdentityPublicKeyHex(string! mnemonic, int? account = null, string? passphrase = null) -> string!
+static NSpark.Services.PrivacyService.ClearViewerIdentityPublicKeyAsync(this NSpark.SparkWallet! wallet, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.WalletSettings!>!
+static NSpark.Services.PrivacyService.SetViewerIdentityPublicKeyAsync(this NSpark.SparkWallet! wallet, string! viewerIdentityPublicKeyHex, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.WalletSettings!>!

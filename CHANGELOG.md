@@ -61,6 +61,10 @@ operator stand-in and, where no funds move, against mainnet:
   `X-Spark-Signature` header, which is the hex HMAC-SHA256 of the raw body under the secret. It
   compares in constant time. `CreateSecret()` makes a secret. The reference SDK has no such
   check.
+- **Viewer key.** `SetViewerIdentityPublicKeyAsync(key)` grants one identity key read-only
+  access to a private wallet, and `ClearViewerIdentityPublicKeyAsync` takes it back.
+  `WalletSettings.ViewerIdentityPublicKeyHex` reports the grant.
+  `SparkConnection.DeriveIdentityPublicKeyHex(mnemonic)` derives the key to grant.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key
@@ -84,6 +88,10 @@ operator stand-in and, where no funds move, against mainnet:
 - The protos are vendored from the reference SDK 0.17.0 (they were at `0b3a32a`, 0.10.0).
 
 ### Deprecated
+- `WalletSettings.MasterIdentityPublicKeyHex` is now `ViewerIdentityPublicKeyHex`, the name the
+  reference SDK uses for the key granted read-only access. The old property still reads it.
+  **Breaking (source only):** code that passes the constructor parameter by name, or sets it
+  with `with`, must use the new name.
 - `SparkTransfer.TotalValueSats` is the whole transfer's value across all its receivers, never
   this wallet's share, so a multi-receiver transfer over-reported what the wallet received. Use
   `ValueReceivedByWalletSats` or `ValueSentByWalletSats`.
