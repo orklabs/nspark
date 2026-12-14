@@ -42,6 +42,39 @@ public static class SparkAddress
     }
 
     /// <summary>
+    /// The Spark address of the key a Taproot address pays — its output key, lifted to the even
+    /// point as BIP-340 lifts it — as the reference SDK's <c>getSparkAddressFromTaproot</c> forms
+    /// it. Funds sent there are controlled by whoever holds the Taproot output key's private key
+    /// as an identity key, which is the key-path key alone, not any script path.
+    /// </summary>
+    /// <param name="taprootAddress">A Taproot (<c>bc1p…</c>, <c>bcrt1p…</c>) address on <paramref name="network"/>.</param>
+    /// <param name="network">The network of both addresses.</param>
+    /// <exception cref="SparkConfigurationException">
+    /// The address is not a Taproot address on <paramref name="network"/>.
+    /// </exception>
+    public static string FromTaprootAddress(string taprootAddress, SparkNetwork network)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taprootAddress);
+        BitcoinAddress parsed;
+        try
+        {
+            parsed = BitcoinAddress.Create(taprootAddress.Trim(), CoopExitValidator.ToBitcoinNetwork(network));
+        }
+        catch (FormatException ex)
+        {
+            throw new SparkConfigurationException(
+                Operation, $"'{taprootAddress}' is not a Bitcoin address on {network}.", ex);
+        }
+
+        if (parsed is not TaprootAddress taproot)
+        {
+            throw new SparkConfigurationException(Operation, $"'{taprootAddress}' is not a Taproot address.");
+        }
+
+        return Encode([0x02, .. taproot.PubKey.ToBytes()], network);
+    }
+
+    /// <summary>
     /// The identity public key a plain Spark address for <paramref name="network"/> encodes.
     /// </summary>
     /// <exception cref="SparkConfigurationException">

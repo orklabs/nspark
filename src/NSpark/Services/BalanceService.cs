@@ -455,6 +455,51 @@ public static class BalanceService
     }
 
     /// <summary>
+    /// The remaining timelocks of one node — the wallet's or any other the coordinator holds — as
+    /// the reference SDK's <c>checkTimelock</c> reads them. For the wallet's own leaves,
+    /// <see cref="SparkLeaf.NodeTimelockBlocks"/> and <see cref="SparkLeaf.RefundTimelockBlocks"/>
+    /// say the same without another call.
+    /// </summary>
+    /// <returns>
+    /// The timelocks, or null if the coordinator knows no such node. A tree's inner node has no
+    /// refund transaction, so no refund timelock (the reference SDK fails on one), and its node
+    /// transaction no relative timelock.
+    /// </returns>
+    /// <exception cref="Exceptions.SparkUntrustedResponseException">
+    /// The coordinator returned the node without a node transaction, or with one that cannot be
+    /// read.
+    /// </exception>
+    public static async Task<SparkNodeTimelocks?> GetNodeTimelocksAsync(
+        this SparkWallet wallet,
+        string nodeId,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
+
+        var request = new QueryNodesRequest { NodeIds = new TreeNodeIds(), Network = wallet.Options.ProtoNetwork() };
+        request.NodeIds.NodeIds.Add(nodeId);
+        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+        var response = await wallet.GetCoordinatorClient()
+            .query_nodesAsync(request, headers, cancellationToken: ct)
+            .ConfigureAwait(false);
+        if (!response.Nodes.TryGetValue(nodeId, out var node))
+        {
+            return null;
+        }
+
+        if (node.NodeTx.IsEmpty)
+        {
+            throw new Exceptions.SparkUntrustedResponseException(
+                "leaf.timelock", $"The coordinator returned node {nodeId} without its node transaction.");
+        }
+
+        return new SparkNodeTimelocks(
+            TimelockHelper.RelativeTimelock(node.NodeTx.ToByteArray()),
+            node.RefundTx.IsEmpty ? null : TimelockHelper.ParseSequence(node.RefundTx.ToByteArray()) & 0xFFFF);
+    }
+
+    /// <summary>
     /// Leaves that can be sent right now.
     /// </summary>
     /// <remarks>

@@ -30,23 +30,48 @@ public sealed record SparkLeaf(string Id, string TreeId, long ValueSats, string 
     /// spend and a renewal attempt reports the failure per leaf instead of throwing from a
     /// property getter.
     /// </summary>
-    public uint RefundTimelockBlocks
+    public uint RefundTimelockBlocks => TimelockOf(Node?.RefundTx);
+
+    /// <summary>
+    /// Remaining timelock of the node transaction itself, in blocks — the reference SDK's
+    /// <c>checkTimelock</c> reports it next to <see cref="RefundTimelockBlocks"/>. Null when its
+    /// sequence carries no relative timelock (BIP-68's disable flag; the reference reports the
+    /// low 16 bits regardless). A node or transaction that cannot be read reads as 0.
+    /// </summary>
+    public uint? NodeTimelockBlocks
     {
         get
         {
-            if (Node is null)
+            if (Node is null || Node.NodeTx.IsEmpty)
             {
                 return 0;
             }
 
             try
             {
-                return TimelockHelper.ParseSequence(Node.RefundTx.ToByteArray()) & 0xFFFF;
+                return TimelockHelper.RelativeTimelock(Node.NodeTx.ToByteArray());
             }
             catch (Exceptions.SparkUntrustedResponseException)
             {
                 return 0;
             }
+        }
+    }
+
+    private static uint TimelockOf(Google.Protobuf.ByteString? rawTx)
+    {
+        if (rawTx is null || rawTx.IsEmpty)
+        {
+            return 0;
+        }
+
+        try
+        {
+            return TimelockHelper.ParseSequence(rawTx.ToByteArray()) & 0xFFFF;
+        }
+        catch (Exceptions.SparkUntrustedResponseException)
+        {
+            return 0;
         }
     }
 
@@ -86,3 +111,14 @@ public sealed record SparkLeaf(string Id, string TreeId, long ValueSats, string 
     /// </summary>
     public bool IsFrozen => RefundTimelockBlocks < TimelockHelper.TimeLockInterval;
 }
+
+/// <summary>A node's remaining timelocks, in blocks.</summary>
+/// <param name="NodeTimelockBlocks">
+/// The node transaction's; null when its sequence carries no relative timelock (BIP-68's disable
+/// flag), as a tree's inner nodes' do.
+/// </param>
+/// <param name="RefundTimelockBlocks">
+/// Its refund transaction's (see <see cref="SparkLeaf.RefundTimelockBlocks"/>); null for a tree's
+/// inner node, which has no refund transaction.
+/// </param>
+public sealed record SparkNodeTimelocks(uint? NodeTimelockBlocks, uint? RefundTimelockBlocks);

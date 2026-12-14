@@ -189,6 +189,10 @@ operator stand-in and, where no funds move, against mainnet:
   - it still packages a leaf's refund after the node transaction is broadcast;
   - it refuses change below dust;
   - it refuses a refund without an anchor.
+- **Small helpers.**
+  - `GetNodeTimelocksAsync(nodeId)` returns `SparkNodeTimelocks`: a node's own timelock and its
+    refund's. Each is null where there is none.
+  - `SparkAddress.FromTaprootAddress(address, network)`.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,

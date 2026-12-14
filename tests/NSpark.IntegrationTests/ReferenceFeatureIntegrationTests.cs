@@ -312,6 +312,32 @@ public class ReferenceFeatureIntegrationTests
 
     [Test]
     [CancelAfter(120_000)]
+    public async Task A_leafs_timelocks_read_by_its_id_match_its_own_and_an_unknown_node_reads_as_none(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var leaves = await wallet.GetLeavesAsync(ct);
+        var leaf = leaves.FirstOrDefault(l => l.Node?.ParentNodeId is { Length: > 0 }) ?? leaves.FirstOrDefault();
+        Assume.That(leaf, Is.Not.Null, "wallet A holds no leaf");
+
+        var timelocks = await wallet.GetNodeTimelocksAsync(leaf!.Id, ct);
+        TestContext.Out.WriteLine($"leaf {leaf.Id}: {timelocks}");
+        Assert.That(timelocks, Is.EqualTo(new SparkNodeTimelocks(leaf.NodeTimelockBlocks, leaf.RefundTimelockBlocks)));
+        Assert.That(timelocks!.RefundTimelockBlocks, Is.GreaterThan(0));
+
+        if (leaf.Node?.ParentNodeId is { Length: > 0 } parent)
+        {
+            var parentTimelocks = await wallet.GetNodeTimelocksAsync(parent, ct);
+            TestContext.Out.WriteLine($"parent {parent}: {parentTimelocks}");
+            Assert.That(parentTimelocks, Is.Not.Null);
+            Assert.That(parentTimelocks!.RefundTimelockBlocks, Is.Null, "an inner node has no refund transaction");
+            Assert.That(parentTimelocks.NodeTimelockBlocks, Is.Null, "nor a relative timelock on its node transaction");
+        }
+
+        Assert.That(await wallet.GetNodeTimelocksAsync(Guid.NewGuid().ToString(), ct), Is.Null);
+    }
+
+    [Test]
+    [CancelAfter(120_000)]
     public async Task The_wallets_static_deposit_outputs_are_listed_page_by_page_and_pay_its_static_addresses(CancellationToken ct)
     {
         var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);

@@ -1558,6 +1558,11 @@ static NSpark.Models.TokenOutputReference.operator !=(NSpark.Models.TokenOutputR
 static NSpark.Models.TokenOutputReference.operator ==(NSpark.Models.TokenOutputReference? left, NSpark.Models.TokenOutputReference? right) -> bool
 static NSpark.Services.TokenFreezeService.FreezeTokensAsync(this NSpark.SparkWallet! wallet, string! bech32mTokenIdentifier, string! holderSparkAddress, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenFreezeResult!>!
 static NSpark.Services.TokenFreezeService.UnfreezeTokensAsync(this NSpark.SparkWallet! wallet, string! bech32mTokenIdentifier, string! holderSparkAddress, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenFreezeResult!>!
+NSpark.Models.SparkNodeTimelocks
+NSpark.Models.SparkNodeTimelocks.<Clone>$() -> NSpark.Models.SparkNodeTimelocks!
+NSpark.Models.SparkNodeTimelocks.Equals(NSpark.Models.SparkNodeTimelocks? other) -> bool
+NSpark.Models.SparkNodeTimelocks.NodeTimelockBlocks.init -> void
+NSpark.Models.SparkNodeTimelocks.RefundTimelockBlocks.init -> void
 NSpark.Models.StaticDepositUtxo
 NSpark.Models.StaticDepositUtxo.<Clone>$() -> NSpark.Models.StaticDepositUtxo!
 NSpark.Models.StaticDepositUtxo.Address.get -> string!
@@ -1585,17 +1590,29 @@ NSpark.Models.StaticDepositUtxoPage.StaticDepositUtxoPage(System.Collections.Gen
 NSpark.Models.StaticDepositUtxoPage.Utxos.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.StaticDepositUtxo!>!
 NSpark.Models.StaticDepositUtxoPage.Utxos.init -> void
 const NSpark.Services.DepositService.MaxStaticDepositUtxoPageSize = 1000 -> int
+override NSpark.Models.SparkNodeTimelocks.Equals(object? obj) -> bool
+override NSpark.Models.SparkNodeTimelocks.GetHashCode() -> int
+override NSpark.Models.SparkNodeTimelocks.ToString() -> string!
 override NSpark.Models.StaticDepositUtxo.Equals(object? obj) -> bool
 override NSpark.Models.StaticDepositUtxo.GetHashCode() -> int
 override NSpark.Models.StaticDepositUtxo.ToString() -> string!
 override NSpark.Models.StaticDepositUtxoPage.Equals(object? obj) -> bool
 override NSpark.Models.StaticDepositUtxoPage.GetHashCode() -> int
 override NSpark.Models.StaticDepositUtxoPage.ToString() -> string!
+static NSpark.Models.SparkNodeTimelocks.operator !=(NSpark.Models.SparkNodeTimelocks? left, NSpark.Models.SparkNodeTimelocks? right) -> bool
+static NSpark.Models.SparkNodeTimelocks.operator ==(NSpark.Models.SparkNodeTimelocks? left, NSpark.Models.SparkNodeTimelocks? right) -> bool
 static NSpark.Models.StaticDepositUtxo.operator !=(NSpark.Models.StaticDepositUtxo? left, NSpark.Models.StaticDepositUtxo? right) -> bool
 static NSpark.Models.StaticDepositUtxo.operator ==(NSpark.Models.StaticDepositUtxo? left, NSpark.Models.StaticDepositUtxo? right) -> bool
 static NSpark.Models.StaticDepositUtxoPage.operator !=(NSpark.Models.StaticDepositUtxoPage? left, NSpark.Models.StaticDepositUtxoPage? right) -> bool
 static NSpark.Models.StaticDepositUtxoPage.operator ==(NSpark.Models.StaticDepositUtxoPage? left, NSpark.Models.StaticDepositUtxoPage? right) -> bool
+static NSpark.Services.BalanceService.GetNodeTimelocksAsync(this NSpark.SparkWallet! wallet, string! nodeId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkNodeTimelocks?>!
 static NSpark.Services.DepositService.GetStaticDepositUtxosAsync(this NSpark.SparkWallet! wallet, string? identityPublicKeyHex = null, int pageSize = 50, string? cursor = null, bool excludeClaimed = false, bool includePending = false, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.StaticDepositUtxoPage!>!
+static NSpark.Services.SparkAddress.FromTaprootAddress(string! taprootAddress, NSpark.SparkNetwork network) -> string!
+NSpark.Models.SparkNodeTimelocks.RefundTimelockBlocks.get -> uint?
+NSpark.Models.SparkLeaf.NodeTimelockBlocks.get -> uint?
+NSpark.Models.SparkNodeTimelocks.Deconstruct(out uint? NodeTimelockBlocks, out uint? RefundTimelockBlocks) -> void
+NSpark.Models.SparkNodeTimelocks.NodeTimelockBlocks.get -> uint?
+NSpark.Models.SparkNodeTimelocks.SparkNodeTimelocks(uint? NodeTimelockBlocks, uint? RefundTimelockBlocks) -> void
 NSpark.SparkOptions.PartnerJwtProvider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<string?>!>?
 NSpark.SparkOptions.PartnerJwtProvider.set -> void
 NSpark.Models.PaidSatsInvoice
