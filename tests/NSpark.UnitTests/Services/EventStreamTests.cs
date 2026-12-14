@@ -187,6 +187,132 @@ public class EventStreamTests
         EventService.MapEvent(new SubscribeToEventsResponse(), s_wallet).Should().BeNull();
         EventService.MapEvent(Received(Transfer()), s_wallet).Should().BeNull("a payment is reported once claimed");
     }
+
+    private static readonly SatsBalance s_balance = new(Available: 90, Owned: 100, Incoming: 10);
+
+    /// <summary>
+    /// What one subscription reports for <paramref name="messages"/> when every claim succeeds and
+    /// the balances read as <paramref name="sats"/> and <paramref name="tokens"/> say (a throwing
+    /// reader fails that read).
+    /// </summary>
+    private static async Task<List<SparkEvent>> ReportWithBalancesAsync(
+        IEnumerable<SubscribeToEventsResponse> messages,
+        Func<SatsBalance>? sats = null,
+        Func<IReadOnlyList<TokenBalance>>? tokens = null,
+        params Transfer[] claimedOnConnect)
+    {
+        var channel = System.Threading.Channels.Channel.CreateUnbounded<SparkEvent>();
+        var claims = new EventService.ClaimOperations(
+            _ => Task.FromResult(new PendingTransferDrain.Result(claimedOnConnect, [])),
+            (_, _) => Task.FromResult(true),
+            _ => Task.FromResult((sats ?? (() => s_balance))()),
+            _ => Task.FromResult((tokens ?? (() => []))()),
+            SparkNetwork.Regtest);
+
+        await EventService.ReportAsync(
+            new ScriptedStream(messages), channel.Writer, new EventStreamActivity(), s_wallet, Network.Regtest, claims, CancellationToken.None);
+        channel.Writer.Complete();
+        var events = new List<SparkEvent>();
+        await foreach (var sparkEvent in channel.Reader.ReadAllAsync())
+        {
+            events.Add(sparkEvent);
+        }
+
+        return events;
+    }
+
+    [Test]
+    public async Task The_balance_is_reported_once_connected_after_the_payments_the_connect_pass_claimed()
+    {
+        var events = await ReportWithBalancesAsync([Connected()], claimedOnConnect: [Transfer(), Transfer(id: "0199a8f0-0000-7000-8000-000000000002")]);
+
+        events.Select(e => e.GetType()).Should().Equal(
+            typeof(ConnectedEvent), typeof(TransferReceivedEvent), typeof(TransferReceivedEvent), typeof(BalanceUpdatedEvent));
+        events.OfType<BalanceUpdatedEvent>().Single().Balance.Should().Be(s_balance);
+    }
+
+    [Test]
+    public async Task The_balance_is_reported_after_each_claimed_payment_sent_transfer_and_available_deposit()
+    {
+        var sent = new SubscribeToEventsResponse { SenderTransfer = new TransferEvent { Transfer = Transfer(from: s_wallet, to: s_other) } };
+
+        var events = await ReportWithBalancesAsync([Received(Transfer()), sent, DepositMessage("AVAILABLE"), DepositMessage("CREATING")]);
+
+        events.Select(e => e.GetType()).Should().Equal(
+            typeof(TransferReceivedEvent), typeof(BalanceUpdatedEvent),
+            typeof(TransferSentEvent), typeof(BalanceUpdatedEvent),
+            typeof(DepositConfirmedEvent), typeof(BalanceUpdatedEvent));
+    }
+
+    [Test]
+    public async Task A_payment_that_was_not_claimed_reports_no_balance()
+    {
+        var channel = System.Threading.Channels.Channel.CreateUnbounded<SparkEvent>();
+        var reads = 0;
+        var claims = new EventService.ClaimOperations(
+            _ => Task.FromResult(new PendingTransferDrain.Result([], [])),
+            (_, _) => Task.FromResult(false),
+            _ =>
+            {
+                reads++;
+                return Task.FromResult(s_balance);
+            });
+
+        await EventService.ReportAsync(
+            new ScriptedStream([Received(Transfer())]), channel.Writer, new EventStreamActivity(), s_wallet, Network.Regtest, claims, CancellationToken.None);
+        channel.Writer.Complete();
+
+        channel.Reader.TryRead(out _).Should().BeFalse("nothing is reported");
+        reads.Should().Be(0);
+    }
+
+    [Test]
+    public async Task A_balance_that_cannot_be_read_is_skipped_and_the_stream_goes_on()
+    {
+        var reads = 0;
+        var events = await ReportWithBalancesAsync(
+            [Received(Transfer()), DepositMessage("AVAILABLE")],
+            sats: () => ++reads == 1 ? throw new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "down")) : s_balance);
+
+        events.Select(e => e.GetType()).Should().Equal(
+            typeof(TransferReceivedEvent), typeof(DepositConfirmedEvent), typeof(BalanceUpdatedEvent));
+    }
+
+    [Test]
+    public async Task A_finalized_token_transaction_is_reported_with_the_token_balances_read_after_it()
+    {
+        var tokenId = Enumerable.Repeat((byte)0x07, 32).ToArray();
+        var metadata = new TokenMetadata(
+            TokenIdentifier.Encode(tokenId, SparkNetwork.Regtest), tokenId, s_other, "Test", "TST", 2, new byte[16], false);
+        IReadOnlyList<TokenBalance> balances = [new TokenBalance(metadata, 500, 400)];
+        var message = new SubscribeToEventsResponse
+        {
+            TokenTransaction = new TokenTransactionEvent
+            {
+                TokenTransactionHash = ByteString.CopyFrom(Enumerable.Repeat((byte)0xAB, 32).ToArray()),
+                TokenIdentifiers = { ByteString.CopyFrom(tokenId) },
+                SparkInvoices = { "sparkrt1invoice" },
+            },
+        };
+
+        var events = await ReportWithBalancesAsync([message], tokens: () => balances);
+
+        var update = events.Should().ContainSingle().Which.Should().BeOfType<TokenBalanceUpdatedEvent>().Subject;
+        var transaction = update.Transactions.Should().ContainSingle().Subject;
+        transaction.TransactionHashHex.Should().Be(string.Concat(Enumerable.Repeat("ab", 32)));
+        transaction.TokenIdentifiers.Should().Equal(TokenIdentifier.Encode(tokenId, SparkNetwork.Regtest));
+        transaction.TokenIdentifiers[0].Should().StartWith(TokenIdentifier.PrefixFor(SparkNetwork.Regtest));
+        transaction.SparkInvoices.Should().Equal("sparkrt1invoice");
+        update.TokenBalances.Should().BeSameAs(balances);
+    }
+
+    [Test]
+    public async Task Without_balance_readers_no_balance_events_are_reported()
+    {
+        var (events, _) = await ReportAsync([Connected(), Received(Transfer()), DepositMessage("AVAILABLE")]);
+
+        events.Should().NotContain(e => e is BalanceUpdatedEvent || e is TokenBalanceUpdatedEvent);
+    }
 }
 
 /// <summary>
@@ -369,4 +495,60 @@ public class EventStreamConnectionTests
         events.Select(e => e.GetType()).Should().Equal(typeof(ConnectedEvent), typeof(ReconnectingEvent), typeof(ConnectedEvent));
         state.Methods.Take(2).Should().Equal("subscribe_to_events", "query_pending_transfers");
     }
+
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task A_stream_that_asks_for_balance_updates_reports_the_balance_it_reads_once_connected(CancellationToken ct)
+    {
+        var state = FakeOperatorState.Accepting();
+        state.SetNodes([Leaf("available", 1_000, "AVAILABLE"), Leaf("returned", 400, "RETURNED")]);
+        var options = new SparkEventStreamOptions { BalanceUpdates = true };
+
+        var events = await FakeOperator.RunAsync(state, async wallet =>
+        {
+            var seen = new List<SparkEvent>();
+            await foreach (var sparkEvent in wallet.SubscribeEventsAsync(options, ct))
+            {
+                seen.Add(sparkEvent);
+                if (sparkEvent is BalanceUpdatedEvent)
+                {
+                    break;
+                }
+            }
+
+            return seen;
+        });
+
+        events.Select(e => e.GetType()).Should().Equal(typeof(ConnectedEvent), typeof(BalanceUpdatedEvent));
+        var balance = ((BalanceUpdatedEvent)events[1]).Balance;
+        balance.Available.Should().Be(1_000);
+        balance.Owned.Should().Be(1_400);
+        state.Methods.Should().Contain("query_nodes");
+    }
+
+    /// <summary>A leaf whose refund is far from its timelock: version 2, one input with sequence 2000, no outputs.</summary>
+    private static TreeNode Leaf(string id, ulong value, string status)
+    {
+        var tx = new byte[4 + 1 + 36 + 1 + 4 + 1 + 4];
+        tx[0] = 0x02;
+        tx[4] = 0x01;
+        BitConverter.GetBytes(2000u).CopyTo(tx, 42);
+        return new TreeNode
+        {
+            Id = id,
+            TreeId = "tree",
+            Value = value,
+            Status = status,
+            NodeTx = ByteString.CopyFrom(tx),
+            RefundTx = ByteString.CopyFrom(tx),
+        };
+    }
+
+    [Test]
+    public void The_default_stream_reports_no_balance_updates()
+    {
+        SparkEventStreamOptions.Default.BalanceUpdates.Should().BeFalse();
+        SparkEventStreamOptions.Default.TokenBalanceUpdates.Should().BeFalse();
+    }
 }
+

@@ -88,6 +88,13 @@ operator stand-in and, where no funds move, against mainnet:
     deposit key (BIP-86 key path), and finalizes its anchors. It takes a PSBT because a
     Taproot signature commits to every spent output. The reference SDK's `signTransaction`
     takes raw hex, which does not carry those outputs, so it signs nothing.
+- **Balance events.** `SubscribeEventsAsync(SparkEventStreamOptions)` can add two events:
+  - with `BalanceUpdates`, a `BalanceUpdatedEvent` once connected and after each event that
+    moves sats;
+  - with `TokenBalanceUpdates`, a `TokenBalanceUpdatedEvent` after each finalized token
+    transaction.
+
+  Each event costs a balance read, so both options are off by default.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key

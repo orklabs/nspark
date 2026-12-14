@@ -36,13 +36,30 @@ public static class EventService
     ///   resubscribed.</description></item>
     /// </list>
     /// </summary>
+#pragma warning disable RS0026 // Optional parameters on parallel overloads — alpha API.
     public static IAsyncEnumerable<SparkEvent> SubscribeEventsAsync(
         this SparkWallet wallet,
+        CancellationToken ct = default) =>
+        SubscribeEventsAsync(wallet, SparkEventStreamOptions.Default, ct);
+#pragma warning restore RS0026
+
+    /// <summary>
+    /// The events of <see cref="SubscribeEventsAsync(SparkWallet, CancellationToken)"/>, and the
+    /// balance updates <paramref name="options"/> asks for — the reference SDK's
+    /// <c>balance:update</c> and <c>token-balance:update</c>. Each update costs the reads it
+    /// reports: the sats balance is three operator queries, the token balances more.
+    /// </summary>
+#pragma warning disable RS0026
+    public static IAsyncEnumerable<SparkEvent> SubscribeEventsAsync(
+        this SparkWallet wallet,
+        SparkEventStreamOptions options,
         CancellationToken ct = default)
+#pragma warning restore RS0026
     {
         ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentNullException.ThrowIfNull(options);
         ObjectDisposedException.ThrowIf(wallet.Client.Lifetime.IsCancellationRequested, wallet.Client);
-        return SubscribeEventsAsync(wallet, HeartbeatTimeout, ct);
+        return SubscribeEventsAsync(wallet, HeartbeatTimeout, options, ct);
     }
 
     internal static IAsyncEnumerable<SparkEvent> SubscribeEventsAsync(
@@ -215,16 +232,66 @@ public static class EventService
     /// Claims a transfer that arrived on the stream and returns whether this wallet's part of it is
     /// now claimed.
     /// </param>
+    /// <param name="ReadSatsBalance">Reads the sats balance; no balance events when null.</param>
+    /// <param name="ReadTokenBalances">Reads the token balances; no token balance events when null.</param>
     /// <param name="Network">The wallet's network, for token identifiers.</param>
     internal sealed record ClaimOperations(
         Func<CancellationToken, Task<PendingTransferDrain.Result>> ClaimPending,
         Func<Transfer, CancellationToken, Task<bool>> ClaimArrived,
+        Func<CancellationToken, Task<SatsBalance>>? ReadSatsBalance = null,
+        Func<CancellationToken, Task<IReadOnlyList<TokenBalance>>>? ReadTokenBalances = null,
         SparkNetwork Network = SparkNetwork.Mainnet);
 
     private static ClaimOperations WalletClaims(SparkWallet wallet, SparkEventStreamOptions options) => new(
         ct => wallet.ClaimPendingTransfersCoreAsync(ct),
         (transfer, ct) => ClaimOnArrivalAsync(wallet, transfer, ct),
+        options.BalanceUpdates
+            ? async ct => (await BalanceService.GetSatsBalanceAsync(wallet, ct).ConfigureAwait(false)).Balance
+            : null,
+        options.TokenBalanceUpdates ? ct => wallet.GetTokenBalancesAsync(ct) : null,
         wallet.Options.Network);
+
+    /// <summary>Reports the sats balance as read now; nothing if it cannot be read.</summary>
+    private static async Task ReportBalanceAsync(ChannelWriter<SparkEvent> writer, ClaimOperations claims, CancellationToken ct)
+    {
+        if (claims.ReadSatsBalance is null)
+        {
+            return;
+        }
+
+        try
+        {
+            writer.TryWrite(new BalanceUpdatedEvent(await claims.ReadSatsBalance(ct).ConfigureAwait(false)));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Best effort: the next event reads it again.
+        }
+    }
+
+    /// <summary>Reports a finalized token transaction with the token balances read after it.</summary>
+    private static async Task ReportTokenBalancesAsync(
+        ChannelWriter<SparkEvent> writer, TokenTransactionEvent transaction, ClaimOperations claims, CancellationToken ct)
+    {
+        if (claims.ReadTokenBalances is null)
+        {
+            return;
+        }
+
+        var finalized = new FinalizedTokenTransaction(
+            Convert.ToHexString(transaction.TokenTransactionHash.Span).ToLowerInvariant(),
+            transaction.TokenIdentifiers.Select(id => TokenIdentifier.Encode(id.ToByteArray(), claims.Network)).ToList(),
+            transaction.SparkInvoices.ToList());
+        try
+        {
+            var balances = await claims.ReadTokenBalances(ct).ConfigureAwait(false);
+            writer.TryWrite(new TokenBalanceUpdatedEvent([finalized], balances));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Best effort, as for the sats balance.
+        }
+    }
 
     /// <summary>
     /// Reports one subscription's messages until it ends. A payment is reported once, after this
@@ -255,6 +322,7 @@ public static class EventService
                         activity.MarkConnected();
                         writer.TryWrite(new Models.ConnectedEvent());
                         handled.UnionWith(await ClaimPendingOnConnectAsync(writer, identityPublicKey, claims, ct).ConfigureAwait(false));
+                        await ReportBalanceAsync(writer, claims, ct).ConfigureAwait(false);
                         break;
                     case SubscribeToEventsResponse.EventOneofCase.ReceiverTransfer:
                         var transfer = message.ReceiverTransfer.Transfer;
@@ -273,13 +341,21 @@ public static class EventService
                         {
                             handled.Add(transfer.Id);
                             writer.TryWrite(new TransferReceivedEvent(TransferMapping.ToModel(transfer, identityPublicKey)));
+                            await ReportBalanceAsync(writer, claims, ct).ConfigureAwait(false);
                         }
 
+                        break;
+                    case SubscribeToEventsResponse.EventOneofCase.TokenTransaction:
+                        await ReportTokenBalancesAsync(writer, message.TokenTransaction, claims, ct).ConfigureAwait(false);
                         break;
                     default:
                         if (MapEvent(message, identityPublicKey) is { } mapped)
                         {
                             writer.TryWrite(mapped);
+                            if (mapped is TransferSentEvent or DepositConfirmedEvent)
+                            {
+                                await ReportBalanceAsync(writer, claims, ct).ConfigureAwait(false);
+                            }
                         }
 
                         break;

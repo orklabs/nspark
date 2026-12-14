@@ -204,6 +204,32 @@ public class ReferenceFeatureIntegrationTests
 
     [Test]
     [CancelAfter(120_000)]
+    public async Task A_stream_that_asks_for_balance_updates_reports_the_wallets_balance_once_connected(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+
+        BalanceUpdatedEvent? update = null;
+        var seen = new List<string>();
+        await foreach (var sparkEvent in wallet.SubscribeEventsAsync(new SparkEventStreamOptions { BalanceUpdates = true }, ct))
+        {
+            seen.Add(sparkEvent.GetType().Name);
+            if (sparkEvent is BalanceUpdatedEvent balance)
+            {
+                update = balance;
+                break;
+            }
+        }
+
+        var read = (await wallet.GetBalanceAsync(ct)).SatsBalance;
+        TestContext.Out.WriteLine($"events: {string.Join(", ", seen)}; streamed {update}; read {read}");
+        Assert.That(seen[0], Is.EqualTo(nameof(ConnectedEvent)));
+        Assert.That(update, Is.Not.Null);
+        Assert.That(update!.Balance, Is.EqualTo(read));
+        Assert.That(update.Balance.Owned, Is.GreaterThan(0), "wallet A holds sats");
+    }
+
+    [Test]
+    [CancelAfter(120_000)]
     public async Task The_wallets_static_deposit_outputs_are_listed_page_by_page_and_pay_its_static_addresses(CancellationToken ct)
     {
         var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);

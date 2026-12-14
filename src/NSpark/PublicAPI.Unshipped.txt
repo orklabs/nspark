@@ -1468,6 +1468,65 @@ static NSpark.Services.SigningService.SignMessageWithIdentityKeyAsync(this NSpar
 static NSpark.Services.SigningService.SignTransactionAsync(this NSpark.SparkWallet! wallet, NBitcoin.PSBT! psbt, NSpark.Signer.SparkWalletKey? key = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NBitcoin.Transaction!>!
 static NSpark.Services.SigningService.ValidateMessageWithIdentityKey(this NSpark.SparkWallet! wallet, string! message, string! signatureHex) -> bool
 static NSpark.Services.SigningService.VerifyMessageSignature(string! message, string! signatureHex, string! identityPublicKeyHex) -> bool
+NSpark.Models.BalanceUpdatedEvent
+NSpark.Models.BalanceUpdatedEvent.Balance.get -> NSpark.Models.SatsBalance!
+NSpark.Models.BalanceUpdatedEvent.Balance.init -> void
+NSpark.Models.BalanceUpdatedEvent.BalanceUpdatedEvent(NSpark.Models.SatsBalance! Balance) -> void
+NSpark.Models.BalanceUpdatedEvent.Deconstruct(out NSpark.Models.SatsBalance! Balance) -> void
+NSpark.Models.BalanceUpdatedEvent.Equals(NSpark.Models.BalanceUpdatedEvent? other) -> bool
+NSpark.Models.FinalizedTokenTransaction
+NSpark.Models.FinalizedTokenTransaction.<Clone>$() -> NSpark.Models.FinalizedTokenTransaction!
+NSpark.Models.FinalizedTokenTransaction.Deconstruct(out string! TransactionHashHex, out System.Collections.Generic.IReadOnlyList<string!>! TokenIdentifiers, out System.Collections.Generic.IReadOnlyList<string!>! SparkInvoices) -> void
+NSpark.Models.FinalizedTokenTransaction.Equals(NSpark.Models.FinalizedTokenTransaction? other) -> bool
+NSpark.Models.FinalizedTokenTransaction.FinalizedTokenTransaction(string! TransactionHashHex, System.Collections.Generic.IReadOnlyList<string!>! TokenIdentifiers, System.Collections.Generic.IReadOnlyList<string!>! SparkInvoices) -> void
+NSpark.Models.FinalizedTokenTransaction.SparkInvoices.get -> System.Collections.Generic.IReadOnlyList<string!>!
+NSpark.Models.FinalizedTokenTransaction.SparkInvoices.init -> void
+NSpark.Models.FinalizedTokenTransaction.TokenIdentifiers.get -> System.Collections.Generic.IReadOnlyList<string!>!
+NSpark.Models.FinalizedTokenTransaction.TokenIdentifiers.init -> void
+NSpark.Models.FinalizedTokenTransaction.TransactionHashHex.get -> string!
+NSpark.Models.FinalizedTokenTransaction.TransactionHashHex.init -> void
+NSpark.Models.TokenBalanceUpdatedEvent
+NSpark.Models.TokenBalanceUpdatedEvent.Deconstruct(out System.Collections.Generic.IReadOnlyList<NSpark.Models.FinalizedTokenTransaction!>! Transactions, out System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenBalance!>! TokenBalances) -> void
+NSpark.Models.TokenBalanceUpdatedEvent.Equals(NSpark.Models.TokenBalanceUpdatedEvent? other) -> bool
+NSpark.Models.TokenBalanceUpdatedEvent.TokenBalanceUpdatedEvent(System.Collections.Generic.IReadOnlyList<NSpark.Models.FinalizedTokenTransaction!>! Transactions, System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenBalance!>! TokenBalances) -> void
+NSpark.Models.TokenBalanceUpdatedEvent.TokenBalances.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenBalance!>!
+NSpark.Models.TokenBalanceUpdatedEvent.TokenBalances.init -> void
+NSpark.Models.TokenBalanceUpdatedEvent.Transactions.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.FinalizedTokenTransaction!>!
+NSpark.Models.TokenBalanceUpdatedEvent.Transactions.init -> void
+override NSpark.Models.BalanceUpdatedEvent.<Clone>$() -> NSpark.Models.BalanceUpdatedEvent!
+override NSpark.Models.BalanceUpdatedEvent.Equals(object? obj) -> bool
+override NSpark.Models.BalanceUpdatedEvent.GetHashCode() -> int
+override NSpark.Models.BalanceUpdatedEvent.ToString() -> string!
+override NSpark.Models.FinalizedTokenTransaction.Equals(object? obj) -> bool
+override NSpark.Models.FinalizedTokenTransaction.GetHashCode() -> int
+override NSpark.Models.FinalizedTokenTransaction.ToString() -> string!
+override NSpark.Models.TokenBalanceUpdatedEvent.<Clone>$() -> NSpark.Models.TokenBalanceUpdatedEvent!
+override NSpark.Models.TokenBalanceUpdatedEvent.Equals(object? obj) -> bool
+override NSpark.Models.TokenBalanceUpdatedEvent.GetHashCode() -> int
+override NSpark.Models.TokenBalanceUpdatedEvent.ToString() -> string!
+override sealed NSpark.Models.BalanceUpdatedEvent.Equals(NSpark.Models.SparkEvent? other) -> bool
+override sealed NSpark.Models.TokenBalanceUpdatedEvent.Equals(NSpark.Models.SparkEvent? other) -> bool
+static NSpark.Models.BalanceUpdatedEvent.operator !=(NSpark.Models.BalanceUpdatedEvent? left, NSpark.Models.BalanceUpdatedEvent? right) -> bool
+static NSpark.Models.BalanceUpdatedEvent.operator ==(NSpark.Models.BalanceUpdatedEvent? left, NSpark.Models.BalanceUpdatedEvent? right) -> bool
+static NSpark.Models.FinalizedTokenTransaction.operator !=(NSpark.Models.FinalizedTokenTransaction? left, NSpark.Models.FinalizedTokenTransaction? right) -> bool
+static NSpark.Models.FinalizedTokenTransaction.operator ==(NSpark.Models.FinalizedTokenTransaction? left, NSpark.Models.FinalizedTokenTransaction? right) -> bool
+static NSpark.Models.TokenBalanceUpdatedEvent.operator !=(NSpark.Models.TokenBalanceUpdatedEvent? left, NSpark.Models.TokenBalanceUpdatedEvent? right) -> bool
+static NSpark.Models.TokenBalanceUpdatedEvent.operator ==(NSpark.Models.TokenBalanceUpdatedEvent? left, NSpark.Models.TokenBalanceUpdatedEvent? right) -> bool
+NSpark.Models.SparkEventStreamOptions
+NSpark.Models.SparkEventStreamOptions.<Clone>$() -> NSpark.Models.SparkEventStreamOptions!
+NSpark.Models.SparkEventStreamOptions.BalanceUpdates.get -> bool
+NSpark.Models.SparkEventStreamOptions.BalanceUpdates.init -> void
+NSpark.Models.SparkEventStreamOptions.Equals(NSpark.Models.SparkEventStreamOptions? other) -> bool
+NSpark.Models.SparkEventStreamOptions.SparkEventStreamOptions() -> void
+NSpark.Models.SparkEventStreamOptions.TokenBalanceUpdates.get -> bool
+NSpark.Models.SparkEventStreamOptions.TokenBalanceUpdates.init -> void
+override NSpark.Models.SparkEventStreamOptions.Equals(object? obj) -> bool
+override NSpark.Models.SparkEventStreamOptions.GetHashCode() -> int
+override NSpark.Models.SparkEventStreamOptions.ToString() -> string!
+static NSpark.Models.SparkEventStreamOptions.Default.get -> NSpark.Models.SparkEventStreamOptions!
+static NSpark.Models.SparkEventStreamOptions.operator !=(NSpark.Models.SparkEventStreamOptions? left, NSpark.Models.SparkEventStreamOptions? right) -> bool
+static NSpark.Models.SparkEventStreamOptions.operator ==(NSpark.Models.SparkEventStreamOptions? left, NSpark.Models.SparkEventStreamOptions? right) -> bool
+static NSpark.Services.EventService.SubscribeEventsAsync(this NSpark.SparkWallet! wallet, NSpark.Models.SparkEventStreamOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<NSpark.Models.SparkEvent!>!
 NSpark.Models.StaticDepositUtxo
 NSpark.Models.StaticDepositUtxo.<Clone>$() -> NSpark.Models.StaticDepositUtxo!
 NSpark.Models.StaticDepositUtxo.Address.get -> string!
