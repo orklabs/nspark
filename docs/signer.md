@@ -92,6 +92,9 @@ public interface ISparkSigner
 
     // ── Swap adaptor key ────────────────────────────────────────────────────
     Task<AdaptorKeyHandle> GenerateAdaptorKeyAsync(CancellationToken ct = default);
+
+    // ── Optional (default implementations throw NotSupportedException) ──────
+    Task<byte[]> SignTaprootKeySpendAsync(SparkWalletKey key, byte[] sighash, CancellationToken ct = default);
 }
 ```
 
@@ -267,6 +270,27 @@ The default impl puts the raw 32-byte private scalar inside the handle
 (in-process trust boundary); a remote signer can put any opaque token.
 Currently the wallet uses only the public key (the private half is
 reserved for the future swap-completion path).
+
+## Using the wallet's keys directly
+
+The wallet exposes the signer's identity and deposit keys for a few direct uses, in
+`NSpark.Services.SigningService`:
+
+```csharp
+// Sign and verify a message: low-S ECDSA over the SHA-256 of its UTF-8 bytes, DER or compact.
+var signature = await wallet.SignMessageWithIdentityKeyAsync("hello", compact: false);
+bool mine = wallet.ValidateMessageWithIdentityKey("hello", signature);
+bool theirs = SigningService.VerifyMessageSignature("hello", signature, otherIdentityKeyHex);
+
+// Sign every input of a PSBT that spends the identity or deposit key's BIP-86 output.
+Transaction signedTx = await wallet.SignTransactionAsync(psbt);
+```
+
+`SignTransactionAsync` needs a PSBT that carries the output each input spends, because a
+Taproot signature commits to all of them. It also finalizes anchor inputs (`OP_TRUE`,
+pay-to-anchor), which need no signature. An input that belongs to someone else and is left
+unsigned throws `InvalidOperationException`. The reference SDK's `signTransaction` takes raw
+transaction hex, which cannot carry the spent outputs, so it cannot sign these inputs.
 
 ## Reference: minimal signer that proxies a remote service
 

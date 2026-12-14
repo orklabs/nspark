@@ -1458,6 +1458,16 @@ static NSpark.Services.UserRequestService.GetUserRequestsAsync(this NSpark.Spark
 virtual NSpark.Models.SparkUserRequest.EqualityContract.get -> System.Type!
 virtual NSpark.Models.SparkUserRequest.Equals(NSpark.Models.SparkUserRequest? other) -> bool
 virtual NSpark.Models.SparkUserRequest.PrintMembers(System.Text.StringBuilder! builder) -> bool
+NSpark.Services.SigningService
+NSpark.Signer.ISparkSigner.SignTaprootKeySpendAsync(NSpark.Signer.SparkWalletKey key, byte[]! sighash, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+NSpark.Signer.SparkSigner.SignTaprootKeySpendAsync(NSpark.Signer.SparkWalletKey key, byte[]! sighash, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+NSpark.Signer.SparkWalletKey
+NSpark.Signer.SparkWalletKey.Deposit = 1 -> NSpark.Signer.SparkWalletKey
+NSpark.Signer.SparkWalletKey.Identity = 0 -> NSpark.Signer.SparkWalletKey
+static NSpark.Services.SigningService.SignMessageWithIdentityKeyAsync(this NSpark.SparkWallet! wallet, string! message, bool compact = false, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+static NSpark.Services.SigningService.SignTransactionAsync(this NSpark.SparkWallet! wallet, NBitcoin.PSBT! psbt, NSpark.Signer.SparkWalletKey? key = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NBitcoin.Transaction!>!
+static NSpark.Services.SigningService.ValidateMessageWithIdentityKey(this NSpark.SparkWallet! wallet, string! message, string! signatureHex) -> bool
+static NSpark.Services.SigningService.VerifyMessageSignature(string! message, string! signatureHex, string! identityPublicKeyHex) -> bool
 NSpark.Models.StaticDepositUtxo
 NSpark.Models.StaticDepositUtxo.<Clone>$() -> NSpark.Models.StaticDepositUtxo!
 NSpark.Models.StaticDepositUtxo.Address.get -> string!

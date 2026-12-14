@@ -97,3 +97,13 @@ public sealed record EncryptedClaimTweakBatch(
 public sealed record EncryptedPreimageShareBundle(
     byte[] PaymentHash,
     IReadOnlyDictionary<string, byte[]> EncryptedShareBySoId);
+
+/// <summary>A wallet key that on-chain outputs can pay to directly.</summary>
+public enum SparkWalletKey
+{
+    /// <summary>The identity key, <c>m/8797555'/account'/0'</c>: refunds pay to it.</summary>
+    Identity = 0,
+
+    /// <summary>The deposit key, <c>m/8797555'/account'/2'</c>.</summary>
+    Deposit = 1,
+}

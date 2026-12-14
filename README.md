@@ -118,7 +118,7 @@ SHA-256 hashes for every shipped binary are published in each [GitHub release](h
 | Receiving Lightning payments | [docs/lightning/receiving-invoices.md](docs/lightning/receiving-invoices.md) |
 | Sending Lightning payments | [docs/lightning/paying-invoices.md](docs/lightning/paying-invoices.md) |
 | NIP-57 zaps (description hash) | [docs/lightning/description-hash.md](docs/lightning/description-hash.md) |
-| Custom signers / HSM | [docs/signer.md](docs/signer.md) |
+| Custom signers / HSM, message and transaction signing | [docs/signer.md](docs/signer.md) |
 | Deposits & withdrawals | [docs/deposits.md](docs/deposits.md), [docs/withdrawals.md](docs/withdrawals.md) |
 | Recovery snapshots & leaf maintenance | [docs/recovery.md](docs/recovery.md) |
 | Configuration reference | [docs/configuration.md](docs/configuration.md) |

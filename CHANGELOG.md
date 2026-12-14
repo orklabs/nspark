@@ -79,6 +79,15 @@ operator stand-in and, where no funds move, against mainnet:
   - `GetTransferFromSspAsync(transferId)`: the SSP's view of a transfer.
   - `GetCoopExitRequestAsync(requestId)`: a cooperative exit's status.
   - `GetSwapFeeEstimateAsync(amountSats)`: the SSP's fee to swap leaves worth that amount.
+- **Signing with the wallet's keys.**
+  - `SignMessageWithIdentityKeyAsync(message, compact)` signs the SHA-256 of the message's UTF-8
+    bytes, in DER or compact form.
+  - `ValidateMessageWithIdentityKey` and `SigningService.VerifyMessageSignature(message,
+    signature, publicKey)` check a signature.
+  - `SignTransactionAsync(psbt, key)` signs the inputs of a PSBT that pay to the identity or
+    deposit key (BIP-86 key path), and finalizes its anchors. It takes a PSBT because a
+    Taproot signature commits to every spent output. The reference SDK's `signTransaction`
+    takes raw hex, which does not carry those outputs, so it signs nothing.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key

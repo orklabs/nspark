@@ -244,4 +244,18 @@ public interface ISparkSigner
     /// for any subsequent operation that needs it.
     /// </summary>
     public Task<AdaptorKeyHandle> GenerateAdaptorKeyAsync(CancellationToken ct = default);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // On-chain spends
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Schnorr-sign a BIP-341 <paramref name="sighash"/> (32 bytes, <c>SIGHASH_DEFAULT</c>) for a
+    /// key-path spend of an output paid to <paramref name="key"/>'s BIP-86 taproot key: P2TR with
+    /// no script tree, the output a unilateral exit's refund pays to the identity key. Returns
+    /// the 64-byte signature. The default implementation refuses: a signer that keeps keys
+    /// elsewhere implements it to let the wallet sweep such outputs.
+    /// </summary>
+    public Task<byte[]> SignTaprootKeySpendAsync(SparkWalletKey key, byte[] sighash, CancellationToken ct = default) =>
+        throw new NotSupportedException("This signer does not sign taproot key-path spends.");
 }

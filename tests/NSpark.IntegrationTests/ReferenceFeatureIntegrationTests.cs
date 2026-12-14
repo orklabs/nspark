@@ -184,6 +184,25 @@ public class ReferenceFeatureIntegrationTests
     }
 
     [Test]
+    [CancelAfter(60_000)]
+    public async Task A_message_signed_with_the_identity_key_verifies_against_it_and_nothing_else(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA, account: IdleAccount);
+        var other = await _client.CreateWalletAsync(TestSecrets.MnemonicB, account: IdleAccount);
+        const string message = "nspark integration test";
+
+        var der = await wallet.SignMessageWithIdentityKeyAsync(message, ct: ct);
+        var compact = await wallet.SignMessageWithIdentityKeyAsync(message, compact: true, ct: ct);
+
+        Assert.That(wallet.ValidateMessageWithIdentityKey(message, der), Is.True);
+        Assert.That(wallet.ValidateMessageWithIdentityKey(message, compact), Is.True);
+        Assert.That(SigningService.VerifyMessageSignature(message, der, wallet.IdentityPublicKeyHex), Is.True);
+        Assert.That(other.ValidateMessageWithIdentityKey(message, der), Is.False);
+        Assert.That(wallet.ValidateMessageWithIdentityKey(message + ".", der), Is.False);
+        Assert.That(_client.DeriveIdentityPublicKeyHex(TestSecrets.MnemonicA, IdleAccount), Is.EqualTo(wallet.IdentityPublicKeyHex));
+    }
+
+    [Test]
     [CancelAfter(120_000)]
     public async Task The_wallets_static_deposit_outputs_are_listed_page_by_page_and_pay_its_static_addresses(CancellationToken ct)
     {

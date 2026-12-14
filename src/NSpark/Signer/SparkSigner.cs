@@ -75,6 +75,25 @@ public sealed class SparkSigner : ISparkSigner
     }
 
     /// <inheritdoc/>
+    public Task<byte[]> SignTaprootKeySpendAsync(SparkWalletKey key, byte[] sighash, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(sighash);
+        if (sighash.Length != 32)
+        {
+            throw new ArgumentException("A taproot sighash is 32 bytes.", nameof(sighash));
+        }
+
+        var privateKey = key switch
+        {
+            SparkWalletKey.Identity => _keys.IdentityKey.PrivateKey,
+            SparkWalletKey.Deposit => _keys.DepositKey.PrivateKey,
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Sign with the identity or the deposit key."),
+        };
+        var signature = privateKey.SignTaprootKeySpend(new uint256(sighash), TaprootSigHash.Default);
+        return Task.FromResult(signature.ToBytes());
+    }
+
+    /// <inheritdoc/>
     public Task<byte[]> SignCompactWithIdentityKeyAsync(byte[] messageHash, CancellationToken ct = default)
     {
         var hash = new uint256(messageHash);
