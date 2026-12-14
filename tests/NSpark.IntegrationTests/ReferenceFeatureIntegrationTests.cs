@@ -1227,6 +1227,43 @@ public class ReferenceFeatureIntegrationTests
         Assert.That(packages.Count(p => p.Kind == SparkExitTransactionKind.Node), Is.EqualTo(nodeCount), "every node transaction is packaged once");
     }
 
+    /// <summary>
+    /// The reference SDK 0.17 offers delegation (<c>wallet.delegation</c>), but the mainnet operators
+    /// answer its calls with UNIMPLEMENTED ("delegation is not enabled on this operator"), so NSpark
+    /// does not port it yet. This turns inconclusive once an operator serves it.
+    /// </summary>
+    [Test]
+    [CancelAfter(120_000)]
+    public async Task Delegation_is_not_enabled_on_the_operators_so_NSpark_does_not_offer_it_yet(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var request = new NSpark.Proto.QueryReceiveIdentityRequest
+        {
+            OwnerIdentityPublicKey = Google.Protobuf.ByteString.CopyFrom(wallet.IdentityPublicKey),
+        };
+        var enabled = new List<string>();
+        foreach (var op in _client.Options.SigningOperators)
+        {
+            try
+            {
+                await wallet.GetSparkClient(op.Address).query_receive_identityAsync(
+                    request, await wallet.GetAuthMetadataAsync(op.Address, ct), cancellationToken: ct);
+                enabled.Add(op.Identifier);
+            }
+            catch (Grpc.Core.RpcException e) when (e.StatusCode == Grpc.Core.StatusCode.Unimplemented)
+            {
+                TestContext.Out.WriteLine($"Operator {op.Identifier[^1]}: {e.Status.Detail}");
+            }
+        }
+
+        if (enabled.Count > 0)
+        {
+            Assert.Inconclusive(
+                $"Delegation is enabled on {enabled.Count} of {_client.Options.SigningOperators.Length} operators: "
+                + "port wallet.delegation (docs/reference-sync-plan.md, Phase 3).");
+        }
+    }
+
     /// <summary>Counts identity-key signatures, delegating everything to the signer it wraps.</summary>
     public class SignatureCounter : System.Reflection.DispatchProxy
     {
