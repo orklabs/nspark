@@ -12,6 +12,30 @@ namespace NSpark.Services;
 /// </summary>
 public static class SwapService
 {
+    /// <summary>
+    /// The SSP's estimate of its fee for swapping <paramref name="amountSats"/> of leaves, as the
+    /// reference SDK's <c>getSwapFeeEstimate</c> asks for it.
+    /// </summary>
+    /// <param name="wallet">The wallet that would swap.</param>
+    /// <param name="amountSats">The sats to swap: 1 to 2,147,483,647, the SSP's 32-bit limit.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The estimated fee in sats.</returns>
+    public static async Task<long> GetSwapFeeEstimateAsync(
+        this SparkWallet wallet, long amountSats, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amountSats);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(amountSats, int.MaxValue);
+        var response = await wallet.SspClient.ExecuteAsync<GraphQL.LeavesSwapFeeEstimateResponse>(
+            GraphQL.UserRequestQueries.LeavesSwapFeeEstimate,
+            new { total_amount_sats = amountSats },
+            ct).ConfigureAwait(false);
+
+        var fee = response.Estimate?.Fee
+            ?? throw new Exceptions.SparkSspException("ssp.leaves_swap_fee_estimate", "The SSP returned no swap fee estimate.");
+        return GraphQL.CurrencyAmountExtensions.ToFeeSats(fee.OriginalValue, fee.OriginalUnit, "swap fee estimate");
+    }
+
     private const string Operation = "swap.batch";
 
     /// <summary>

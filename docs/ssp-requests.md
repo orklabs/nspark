@@ -53,6 +53,40 @@ app.MapPost("/spark/webhook", async (HttpRequest request) =>
 `IsValid` compares in constant time. A missing or malformed header is invalid. The reference
 SDK has no helper for this check.
 
+A webhook tells you that something happened, but it is not proof of payment. Before you
+credit anything, confirm with the wallet: `GetBalanceAsync`, the transfer, or the lookups
+below.
+
+## Lookups
+
+```csharp
+// The wallet's SSP requests, a page at a time.
+var page = await wallet.GetUserRequestsAsync(
+    first: 20,
+    types: [SparkUserRequestType.LightningSend],
+    statuses: [SparkUserRequestStatus.Failed]);
+while (page.HasNextPage)
+{
+    page = await wallet.GetUserRequestsAsync(first: 20, after: page.EndCursor);
+}
+
+var sspTransfer = await wallet.GetTransferFromSspAsync(transferId);   // the SSP's view
+var exit = await wallet.GetCoopExitRequestAsync(requestId);           // a cooperative exit
+var fee = await wallet.GetSwapFeeEstimateAsync(amountSats: 50_000);   // the fee to swap that much
+```
+
+Each request comes back as its own type:
+
+- `SparkLightningReceiveRequest`
+- `SparkLightningSendRequest`
+- `SparkCoopExitRequest`
+- `SparkLeavesSwapRequest`
+- `SparkStaticDepositClaimRequest`
+- `SparkUnknownUserRequest`, for a type the SSP adds later
+
+Every type has an `Id`, a `Status`, and `CreatedAt` and `UpdatedAt` times. A request the SSP
+does not know returns `null`.
+
 ## See also
 
 - [`lightning/paying-invoices.md`](lightning/paying-invoices.md): Lightning sends, which also

@@ -1250,6 +1250,214 @@ NSpark.Models.WalletSettings.WalletSettings(string! OwnerIdentityPublicKeyHex, b
 NSpark.SparkConnection.DeriveIdentityPublicKeyHex(string! mnemonic, int? account = null, string? passphrase = null) -> string!
 static NSpark.Services.PrivacyService.ClearViewerIdentityPublicKeyAsync(this NSpark.SparkWallet! wallet, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.WalletSettings!>!
 static NSpark.Services.PrivacyService.SetViewerIdentityPublicKeyAsync(this NSpark.SparkWallet! wallet, string! viewerIdentityPublicKeyHex, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.WalletSettings!>!
+NSpark.Models.SparkCoopExitRequest
+NSpark.Models.SparkCoopExitRequest.CoopExitTxid.get -> string?
+NSpark.Models.SparkCoopExitRequest.CoopExitTxid.init -> void
+NSpark.Models.SparkCoopExitRequest.Equals(NSpark.Models.SparkCoopExitRequest? other) -> bool
+NSpark.Models.SparkCoopExitRequest.ExitSpeed.get -> string?
+NSpark.Models.SparkCoopExitRequest.ExitSpeed.init -> void
+NSpark.Models.SparkCoopExitRequest.ExpiresAt.get -> System.DateTimeOffset?
+NSpark.Models.SparkCoopExitRequest.ExpiresAt.init -> void
+NSpark.Models.SparkCoopExitRequest.FeeQuoteId.get -> string?
+NSpark.Models.SparkCoopExitRequest.FeeQuoteId.init -> void
+NSpark.Models.SparkCoopExitRequest.FeeSats.get -> long?
+NSpark.Models.SparkCoopExitRequest.FeeSats.init -> void
+NSpark.Models.SparkCoopExitRequest.L1BroadcastFeeSats.get -> long?
+NSpark.Models.SparkCoopExitRequest.L1BroadcastFeeSats.init -> void
+NSpark.Models.SparkCoopExitRequest.RawConnectorTransaction.get -> string?
+NSpark.Models.SparkCoopExitRequest.RawConnectorTransaction.init -> void
+NSpark.Models.SparkCoopExitRequest.RawCoopExitTransaction.get -> string?
+NSpark.Models.SparkCoopExitRequest.RawCoopExitTransaction.init -> void
+NSpark.Models.SparkCoopExitRequest.SparkCoopExitRequest() -> void
+NSpark.Models.SparkCoopExitRequest.Transfer.get -> NSpark.Models.SparkSspTransfer?
+NSpark.Models.SparkCoopExitRequest.Transfer.init -> void
+NSpark.Models.SparkLeavesSwapRequest
+NSpark.Models.SparkLeavesSwapRequest.Equals(NSpark.Models.SparkLeavesSwapRequest? other) -> bool
+NSpark.Models.SparkLeavesSwapRequest.ExpiresAt.get -> System.DateTimeOffset?
+NSpark.Models.SparkLeavesSwapRequest.ExpiresAt.init -> void
+NSpark.Models.SparkLeavesSwapRequest.FeeSats.get -> long?
+NSpark.Models.SparkLeavesSwapRequest.FeeSats.init -> void
+NSpark.Models.SparkLeavesSwapRequest.InboundTransfer.get -> NSpark.Models.SparkSspTransfer?
+NSpark.Models.SparkLeavesSwapRequest.InboundTransfer.init -> void
+NSpark.Models.SparkLeavesSwapRequest.OutboundTransfer.get -> NSpark.Models.SparkSspTransfer?
+NSpark.Models.SparkLeavesSwapRequest.OutboundTransfer.init -> void
+NSpark.Models.SparkLeavesSwapRequest.SparkLeavesSwapRequest() -> void
+NSpark.Models.SparkLeavesSwapRequest.TargetAmountSats.get -> long?
+NSpark.Models.SparkLeavesSwapRequest.TargetAmountSats.init -> void
+NSpark.Models.SparkLeavesSwapRequest.TotalAmountSats.get -> long?
+NSpark.Models.SparkLeavesSwapRequest.TotalAmountSats.init -> void
+NSpark.Models.SparkLightningReceiveRequest
+NSpark.Models.SparkLightningReceiveRequest.AmountSats.get -> long?
+NSpark.Models.SparkLightningReceiveRequest.AmountSats.init -> void
+NSpark.Models.SparkLightningReceiveRequest.EncodedInvoice.get -> string?
+NSpark.Models.SparkLightningReceiveRequest.EncodedInvoice.init -> void
+NSpark.Models.SparkLightningReceiveRequest.Equals(NSpark.Models.SparkLightningReceiveRequest? other) -> bool
+NSpark.Models.SparkLightningReceiveRequest.ExpiresAt.get -> System.DateTimeOffset?
+NSpark.Models.SparkLightningReceiveRequest.ExpiresAt.init -> void
+NSpark.Models.SparkLightningReceiveRequest.Memo.get -> string?
+NSpark.Models.SparkLightningReceiveRequest.Memo.init -> void
+NSpark.Models.SparkLightningReceiveRequest.PaymentHash.get -> string?
+NSpark.Models.SparkLightningReceiveRequest.PaymentHash.init -> void
+NSpark.Models.SparkLightningReceiveRequest.PaymentPreimage.get -> string?
+NSpark.Models.SparkLightningReceiveRequest.PaymentPreimage.init -> void
+NSpark.Models.SparkLightningReceiveRequest.ReceiverIdentityPublicKeyHex.get -> string?
+NSpark.Models.SparkLightningReceiveRequest.ReceiverIdentityPublicKeyHex.init -> void
+NSpark.Models.SparkLightningReceiveRequest.SparkLightningReceiveRequest() -> void
+NSpark.Models.SparkLightningReceiveRequest.Transfer.get -> NSpark.Models.SparkSspTransfer?
+NSpark.Models.SparkLightningReceiveRequest.Transfer.init -> void
+NSpark.Models.SparkLightningSendRequest
+NSpark.Models.SparkLightningSendRequest.EncodedInvoice.get -> string?
+NSpark.Models.SparkLightningSendRequest.EncodedInvoice.init -> void
+NSpark.Models.SparkLightningSendRequest.Equals(NSpark.Models.SparkLightningSendRequest? other) -> bool
+NSpark.Models.SparkLightningSendRequest.FeeSats.get -> long?
+NSpark.Models.SparkLightningSendRequest.FeeSats.init -> void
+NSpark.Models.SparkLightningSendRequest.IdempotencyKey.get -> string?
+NSpark.Models.SparkLightningSendRequest.IdempotencyKey.init -> void
+NSpark.Models.SparkLightningSendRequest.PaymentPreimage.get -> string?
+NSpark.Models.SparkLightningSendRequest.PaymentPreimage.init -> void
+NSpark.Models.SparkLightningSendRequest.SparkLightningSendRequest() -> void
+NSpark.Models.SparkLightningSendRequest.Transfer.get -> NSpark.Models.SparkSspTransfer?
+NSpark.Models.SparkLightningSendRequest.Transfer.init -> void
+NSpark.Models.SparkSspTransfer
+NSpark.Models.SparkSspTransfer.<Clone>$() -> NSpark.Models.SparkSspTransfer!
+NSpark.Models.SparkSspTransfer.Equals(NSpark.Models.SparkSspTransfer? other) -> bool
+NSpark.Models.SparkSspTransfer.SparkSspTransfer() -> void
+NSpark.Models.SparkSspTransfer.TotalAmountSats.get -> long?
+NSpark.Models.SparkSspTransfer.TotalAmountSats.init -> void
+NSpark.Models.SparkSspTransfer.TransferId.get -> string?
+NSpark.Models.SparkSspTransfer.TransferId.init -> void
+NSpark.Models.SparkSspTransfer.UserRequest.get -> NSpark.Models.SparkUserRequest?
+NSpark.Models.SparkSspTransfer.UserRequest.init -> void
+NSpark.Models.SparkSspTransfer.UserRequestId.get -> string?
+NSpark.Models.SparkSspTransfer.UserRequestId.init -> void
+NSpark.Models.SparkStaticDepositClaimRequest
+NSpark.Models.SparkStaticDepositClaimRequest.CreditAmountSats.get -> long?
+NSpark.Models.SparkStaticDepositClaimRequest.CreditAmountSats.init -> void
+NSpark.Models.SparkStaticDepositClaimRequest.Equals(NSpark.Models.SparkStaticDepositClaimRequest? other) -> bool
+NSpark.Models.SparkStaticDepositClaimRequest.MaxFeeSats.get -> long?
+NSpark.Models.SparkStaticDepositClaimRequest.MaxFeeSats.init -> void
+NSpark.Models.SparkStaticDepositClaimRequest.OutputIndex.get -> int?
+NSpark.Models.SparkStaticDepositClaimRequest.OutputIndex.init -> void
+NSpark.Models.SparkStaticDepositClaimRequest.SparkStaticDepositClaimRequest() -> void
+NSpark.Models.SparkStaticDepositClaimRequest.TransactionId.get -> string?
+NSpark.Models.SparkStaticDepositClaimRequest.TransactionId.init -> void
+NSpark.Models.SparkStaticDepositClaimRequest.TransferId.get -> string?
+NSpark.Models.SparkStaticDepositClaimRequest.TransferId.init -> void
+NSpark.Models.SparkUnknownUserRequest
+NSpark.Models.SparkUnknownUserRequest.Equals(NSpark.Models.SparkUnknownUserRequest? other) -> bool
+NSpark.Models.SparkUnknownUserRequest.SparkUnknownUserRequest() -> void
+NSpark.Models.SparkUnknownUserRequest.TypeName.get -> string!
+NSpark.Models.SparkUnknownUserRequest.TypeName.init -> void
+NSpark.Models.SparkUserRequest
+NSpark.Models.SparkUserRequest.CreatedAt.get -> System.DateTimeOffset?
+NSpark.Models.SparkUserRequest.CreatedAt.init -> void
+NSpark.Models.SparkUserRequest.Id.get -> string!
+NSpark.Models.SparkUserRequest.Id.init -> void
+NSpark.Models.SparkUserRequest.SparkUserRequest(NSpark.Models.SparkUserRequest! original) -> void
+NSpark.Models.SparkUserRequest.Status.get -> string!
+NSpark.Models.SparkUserRequest.Status.init -> void
+NSpark.Models.SparkUserRequest.UpdatedAt.get -> System.DateTimeOffset?
+NSpark.Models.SparkUserRequest.UpdatedAt.init -> void
+NSpark.Models.SparkUserRequestPage
+NSpark.Models.SparkUserRequestPage.<Clone>$() -> NSpark.Models.SparkUserRequestPage!
+NSpark.Models.SparkUserRequestPage.Count.get -> long
+NSpark.Models.SparkUserRequestPage.Count.init -> void
+NSpark.Models.SparkUserRequestPage.Deconstruct(out System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkUserRequest!>! Requests, out long Count, out bool HasNextPage, out string? EndCursor) -> void
+NSpark.Models.SparkUserRequestPage.EndCursor.get -> string?
+NSpark.Models.SparkUserRequestPage.EndCursor.init -> void
+NSpark.Models.SparkUserRequestPage.Equals(NSpark.Models.SparkUserRequestPage? other) -> bool
+NSpark.Models.SparkUserRequestPage.HasNextPage.get -> bool
+NSpark.Models.SparkUserRequestPage.HasNextPage.init -> void
+NSpark.Models.SparkUserRequestPage.Requests.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkUserRequest!>!
+NSpark.Models.SparkUserRequestPage.Requests.init -> void
+NSpark.Models.SparkUserRequestPage.SparkUserRequestPage(System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkUserRequest!>! Requests, long Count, bool HasNextPage, string? EndCursor) -> void
+NSpark.Models.SparkUserRequestStatus
+NSpark.Models.SparkUserRequestStatus.Canceled = 5 -> NSpark.Models.SparkUserRequestStatus
+NSpark.Models.SparkUserRequestStatus.Created = 1 -> NSpark.Models.SparkUserRequestStatus
+NSpark.Models.SparkUserRequestStatus.Failed = 4 -> NSpark.Models.SparkUserRequestStatus
+NSpark.Models.SparkUserRequestStatus.InProgress = 2 -> NSpark.Models.SparkUserRequestStatus
+NSpark.Models.SparkUserRequestStatus.Succeeded = 3 -> NSpark.Models.SparkUserRequestStatus
+NSpark.Models.SparkUserRequestStatus.Unknown = 0 -> NSpark.Models.SparkUserRequestStatus
+NSpark.Models.SparkUserRequestType
+NSpark.Models.SparkUserRequestType.ClaimStaticDeposit = 5 -> NSpark.Models.SparkUserRequestType
+NSpark.Models.SparkUserRequestType.CoopExit = 3 -> NSpark.Models.SparkUserRequestType
+NSpark.Models.SparkUserRequestType.LeavesSwap = 4 -> NSpark.Models.SparkUserRequestType
+NSpark.Models.SparkUserRequestType.LightningReceive = 2 -> NSpark.Models.SparkUserRequestType
+NSpark.Models.SparkUserRequestType.LightningSend = 1 -> NSpark.Models.SparkUserRequestType
+NSpark.Models.SparkUserRequestType.Unknown = 0 -> NSpark.Models.SparkUserRequestType
+NSpark.Services.UserRequestService
+abstract NSpark.Models.SparkUserRequest.<Clone>$() -> NSpark.Models.SparkUserRequest!
+abstract NSpark.Models.SparkUserRequest.Type.get -> NSpark.Models.SparkUserRequestType
+override NSpark.Models.SparkCoopExitRequest.<Clone>$() -> NSpark.Models.SparkCoopExitRequest!
+override NSpark.Models.SparkCoopExitRequest.Equals(object? obj) -> bool
+override NSpark.Models.SparkCoopExitRequest.GetHashCode() -> int
+override NSpark.Models.SparkCoopExitRequest.ToString() -> string!
+override NSpark.Models.SparkCoopExitRequest.Type.get -> NSpark.Models.SparkUserRequestType
+override NSpark.Models.SparkLeavesSwapRequest.<Clone>$() -> NSpark.Models.SparkLeavesSwapRequest!
+override NSpark.Models.SparkLeavesSwapRequest.Equals(object? obj) -> bool
+override NSpark.Models.SparkLeavesSwapRequest.GetHashCode() -> int
+override NSpark.Models.SparkLeavesSwapRequest.ToString() -> string!
+override NSpark.Models.SparkLeavesSwapRequest.Type.get -> NSpark.Models.SparkUserRequestType
+override NSpark.Models.SparkLightningReceiveRequest.<Clone>$() -> NSpark.Models.SparkLightningReceiveRequest!
+override NSpark.Models.SparkLightningReceiveRequest.Equals(object? obj) -> bool
+override NSpark.Models.SparkLightningReceiveRequest.GetHashCode() -> int
+override NSpark.Models.SparkLightningReceiveRequest.ToString() -> string!
+override NSpark.Models.SparkLightningReceiveRequest.Type.get -> NSpark.Models.SparkUserRequestType
+override NSpark.Models.SparkLightningSendRequest.<Clone>$() -> NSpark.Models.SparkLightningSendRequest!
+override NSpark.Models.SparkLightningSendRequest.Equals(object? obj) -> bool
+override NSpark.Models.SparkLightningSendRequest.GetHashCode() -> int
+override NSpark.Models.SparkLightningSendRequest.ToString() -> string!
+override NSpark.Models.SparkLightningSendRequest.Type.get -> NSpark.Models.SparkUserRequestType
+override NSpark.Models.SparkSspTransfer.Equals(object? obj) -> bool
+override NSpark.Models.SparkSspTransfer.GetHashCode() -> int
+override NSpark.Models.SparkSspTransfer.ToString() -> string!
+override NSpark.Models.SparkStaticDepositClaimRequest.<Clone>$() -> NSpark.Models.SparkStaticDepositClaimRequest!
+override NSpark.Models.SparkStaticDepositClaimRequest.Equals(object? obj) -> bool
+override NSpark.Models.SparkStaticDepositClaimRequest.GetHashCode() -> int
+override NSpark.Models.SparkStaticDepositClaimRequest.ToString() -> string!
+override NSpark.Models.SparkStaticDepositClaimRequest.Type.get -> NSpark.Models.SparkUserRequestType
+override NSpark.Models.SparkUnknownUserRequest.<Clone>$() -> NSpark.Models.SparkUnknownUserRequest!
+override NSpark.Models.SparkUnknownUserRequest.Equals(object? obj) -> bool
+override NSpark.Models.SparkUnknownUserRequest.GetHashCode() -> int
+override NSpark.Models.SparkUnknownUserRequest.ToString() -> string!
+override NSpark.Models.SparkUnknownUserRequest.Type.get -> NSpark.Models.SparkUserRequestType
+override NSpark.Models.SparkUserRequest.Equals(object? obj) -> bool
+override NSpark.Models.SparkUserRequest.GetHashCode() -> int
+override NSpark.Models.SparkUserRequest.ToString() -> string!
+override NSpark.Models.SparkUserRequestPage.Equals(object? obj) -> bool
+override NSpark.Models.SparkUserRequestPage.GetHashCode() -> int
+override NSpark.Models.SparkUserRequestPage.ToString() -> string!
+override sealed NSpark.Models.SparkCoopExitRequest.Equals(NSpark.Models.SparkUserRequest? other) -> bool
+override sealed NSpark.Models.SparkLeavesSwapRequest.Equals(NSpark.Models.SparkUserRequest? other) -> bool
+override sealed NSpark.Models.SparkLightningReceiveRequest.Equals(NSpark.Models.SparkUserRequest? other) -> bool
+override sealed NSpark.Models.SparkLightningSendRequest.Equals(NSpark.Models.SparkUserRequest? other) -> bool
+override sealed NSpark.Models.SparkStaticDepositClaimRequest.Equals(NSpark.Models.SparkUserRequest? other) -> bool
+override sealed NSpark.Models.SparkUnknownUserRequest.Equals(NSpark.Models.SparkUserRequest? other) -> bool
+static NSpark.Models.SparkCoopExitRequest.operator !=(NSpark.Models.SparkCoopExitRequest? left, NSpark.Models.SparkCoopExitRequest? right) -> bool
+static NSpark.Models.SparkCoopExitRequest.operator ==(NSpark.Models.SparkCoopExitRequest? left, NSpark.Models.SparkCoopExitRequest? right) -> bool
+static NSpark.Models.SparkLeavesSwapRequest.operator !=(NSpark.Models.SparkLeavesSwapRequest? left, NSpark.Models.SparkLeavesSwapRequest? right) -> bool
+static NSpark.Models.SparkLeavesSwapRequest.operator ==(NSpark.Models.SparkLeavesSwapRequest? left, NSpark.Models.SparkLeavesSwapRequest? right) -> bool
+static NSpark.Models.SparkLightningReceiveRequest.operator !=(NSpark.Models.SparkLightningReceiveRequest? left, NSpark.Models.SparkLightningReceiveRequest? right) -> bool
+static NSpark.Models.SparkLightningReceiveRequest.operator ==(NSpark.Models.SparkLightningReceiveRequest? left, NSpark.Models.SparkLightningReceiveRequest? right) -> bool
+static NSpark.Models.SparkLightningSendRequest.operator !=(NSpark.Models.SparkLightningSendRequest? left, NSpark.Models.SparkLightningSendRequest? right) -> bool
+static NSpark.Models.SparkLightningSendRequest.operator ==(NSpark.Models.SparkLightningSendRequest? left, NSpark.Models.SparkLightningSendRequest? right) -> bool
+static NSpark.Models.SparkSspTransfer.operator !=(NSpark.Models.SparkSspTransfer? left, NSpark.Models.SparkSspTransfer? right) -> bool
+static NSpark.Models.SparkSspTransfer.operator ==(NSpark.Models.SparkSspTransfer? left, NSpark.Models.SparkSspTransfer? right) -> bool
+static NSpark.Models.SparkStaticDepositClaimRequest.operator !=(NSpark.Models.SparkStaticDepositClaimRequest? left, NSpark.Models.SparkStaticDepositClaimRequest? right) -> bool
+static NSpark.Models.SparkStaticDepositClaimRequest.operator ==(NSpark.Models.SparkStaticDepositClaimRequest? left, NSpark.Models.SparkStaticDepositClaimRequest? right) -> bool
+static NSpark.Models.SparkUnknownUserRequest.operator !=(NSpark.Models.SparkUnknownUserRequest? left, NSpark.Models.SparkUnknownUserRequest? right) -> bool
+static NSpark.Models.SparkUnknownUserRequest.operator ==(NSpark.Models.SparkUnknownUserRequest? left, NSpark.Models.SparkUnknownUserRequest? right) -> bool
+static NSpark.Models.SparkUserRequest.operator !=(NSpark.Models.SparkUserRequest? left, NSpark.Models.SparkUserRequest? right) -> bool
+static NSpark.Models.SparkUserRequest.operator ==(NSpark.Models.SparkUserRequest? left, NSpark.Models.SparkUserRequest? right) -> bool
+static NSpark.Models.SparkUserRequestPage.operator !=(NSpark.Models.SparkUserRequestPage? left, NSpark.Models.SparkUserRequestPage? right) -> bool
+static NSpark.Models.SparkUserRequestPage.operator ==(NSpark.Models.SparkUserRequestPage? left, NSpark.Models.SparkUserRequestPage? right) -> bool
+static NSpark.Services.SwapService.GetSwapFeeEstimateAsync(this NSpark.SparkWallet! wallet, long amountSats, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+static NSpark.Services.UserRequestService.GetCoopExitRequestAsync(this NSpark.SparkWallet! wallet, string! requestId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkCoopExitRequest?>!
+static NSpark.Services.UserRequestService.GetTransferFromSspAsync(this NSpark.SparkWallet! wallet, string! transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkSspTransfer?>!
+static NSpark.Services.UserRequestService.GetUserRequestsAsync(this NSpark.SparkWallet! wallet, int? first = null, string? after = null, System.Collections.Generic.IReadOnlyCollection<NSpark.Models.SparkUserRequestType>? types = null, System.Collections.Generic.IReadOnlyCollection<NSpark.Models.SparkUserRequestStatus>? statuses = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkUserRequestPage!>!
+virtual NSpark.Models.SparkUserRequest.EqualityContract.get -> System.Type!
+virtual NSpark.Models.SparkUserRequest.Equals(NSpark.Models.SparkUserRequest? other) -> bool
+virtual NSpark.Models.SparkUserRequest.PrintMembers(System.Text.StringBuilder! builder) -> bool
 NSpark.Models.StaticDepositUtxo
 NSpark.Models.StaticDepositUtxo.<Clone>$() -> NSpark.Models.StaticDepositUtxo!
 NSpark.Models.StaticDepositUtxo.Address.get -> string!

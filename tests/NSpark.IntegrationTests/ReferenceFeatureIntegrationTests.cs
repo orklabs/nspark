@@ -126,6 +126,64 @@ public class ReferenceFeatureIntegrationTests
     }
 
     [Test]
+    [CancelAfter(180_000)]
+    public async Task The_SSPs_records_of_the_wallets_requests_are_listed_by_page_and_kind_and_lead_back_from_their_transfers(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+
+        var first = await wallet.GetUserRequestsAsync(first: 5, ct: ct);
+        TestContext.Out.WriteLine($"{first.Count} requests; page 1 has {first.Requests.Count}, more: {first.HasNextPage}");
+        foreach (var request in first.Requests)
+        {
+            TestContext.Out.WriteLine($"  {request.Type} {request.Id} {request.Status} {request.CreatedAt:O}");
+        }
+
+        Assert.That(first.Requests, Has.Count.LessThanOrEqualTo(5));
+        Assert.That(first.Requests, Is.Not.Empty, "wallet A has paid and been paid over Lightning");
+        Assert.That(first.Requests.Select(r => r.Type), Has.None.EqualTo(SparkUserRequestType.Unknown));
+        if (first.HasNextPage)
+        {
+            var second = await wallet.GetUserRequestsAsync(first: 5, after: first.EndCursor, ct: ct);
+            Assert.That(second.Requests.Select(r => r.Id), Has.None.AnyOf(first.Requests.Select(r => r.Id).ToArray()));
+            TestContext.Out.WriteLine($"page 2 has {second.Requests.Count}");
+        }
+
+        var sends = await wallet.GetUserRequestsAsync(first: 10, types: [SparkUserRequestType.LightningSend], ct: ct);
+        Assert.That(sends.Requests, Is.All.InstanceOf<SparkLightningSendRequest>());
+        TestContext.Out.WriteLine($"{sends.Count} Lightning sends");
+
+        var withTransfer = first.Requests.Concat(sends.Requests)
+            .Select(r => (Request: r, TransferId: r switch
+            {
+                SparkLightningReceiveRequest receive => receive.Transfer?.TransferId,
+                SparkLightningSendRequest send => send.Transfer?.TransferId,
+                SparkCoopExitRequest exit => exit.Transfer?.TransferId,
+                _ => null,
+            }))
+            .FirstOrDefault(pair => pair.TransferId is not null);
+        Assert.That(withTransfer.TransferId, Is.Not.Null, "a settled Lightning request names its transfer");
+
+        var transfer = await wallet.GetTransferFromSspAsync(withTransfer.TransferId!, ct);
+        Assert.That(transfer, Is.Not.Null);
+        Assert.That(transfer!.TransferId, Is.EqualTo(withTransfer.TransferId));
+        Assert.That(transfer.UserRequest?.Id, Is.EqualTo(withTransfer.Request.Id));
+        TestContext.Out.WriteLine($"transfer {transfer.TransferId}: {transfer.TotalAmountSats} sats, request {transfer.UserRequest?.Type}");
+
+        Assert.That(await wallet.GetCoopExitRequestAsync(withTransfer.Request.Id, ct), Is.Null.Or.InstanceOf<SparkCoopExitRequest>());
+        var exits = await wallet.GetUserRequestsAsync(first: 1, types: [SparkUserRequestType.CoopExit], ct: ct);
+        if (exits.Requests.FirstOrDefault() is { } exitRequest)
+        {
+            var exit = await wallet.GetCoopExitRequestAsync(exitRequest.Id, ct);
+            Assert.That(exit?.Id, Is.EqualTo(exitRequest.Id));
+            TestContext.Out.WriteLine($"withdrawal {exit!.Id}: {exit.Status}, fee {exit.FeeSats} + {exit.L1BroadcastFeeSats}, txid {exit.CoopExitTxid}");
+        }
+
+        var swapFee = await wallet.GetSwapFeeEstimateAsync(10_000, ct);
+        Assert.That(swapFee, Is.GreaterThanOrEqualTo(0));
+        TestContext.Out.WriteLine($"swap fee estimate for 10,000 sats: {swapFee}");
+    }
+
+    [Test]
     [CancelAfter(120_000)]
     public async Task The_wallets_static_deposit_outputs_are_listed_page_by_page_and_pay_its_static_addresses(CancellationToken ct)
     {

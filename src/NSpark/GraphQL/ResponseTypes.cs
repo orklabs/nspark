@@ -185,3 +185,14 @@ internal sealed record WalletWebhookData(
     [property: JsonPropertyName("webhook_id")] string WebhookId,
     [property: JsonPropertyName("url")] string Url,
     [property: JsonPropertyName("event_types")] List<string>? EventTypes);
+
+// leaves_swap_fee_estimate, under the reference's aliases
+internal sealed record LeavesSwapFeeEstimateResponse(
+    [property: JsonPropertyName("leaves_swap_fee_estimate")] LeavesSwapFeeEstimateData? Estimate);
+
+internal sealed record LeavesSwapFeeEstimateData(
+    [property: JsonPropertyName("leaves_swap_fee_estimate_output_fee_estimate")] AliasedCurrencyAmount? Fee);
+
+internal sealed record AliasedCurrencyAmount(
+    [property: JsonPropertyName("currency_amount_original_value")] long OriginalValue,
+    [property: JsonPropertyName("currency_amount_original_unit")] string? OriginalUnit);

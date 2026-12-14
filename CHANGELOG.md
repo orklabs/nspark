@@ -73,6 +73,12 @@ operator stand-in and, where no funds move, against mainnet:
   - It reads the sats balance, transfers (paged, by id, and pending), deposit addresses and
     their UTXOs, static deposit UTXOs, Spark invoices, token balances and token history.
   - The wallet's own reads now share this code.
+- **SSP lookups.**
+  - `GetUserRequestsAsync(first, after, types, statuses)` pages through the wallet's requests to
+    the SSP: Lightning sends and receives, cooperative exits, swaps and static deposit claims.
+  - `GetTransferFromSspAsync(transferId)`: the SSP's view of a transfer.
+  - `GetCoopExitRequestAsync(requestId)`: a cooperative exit's status.
+  - `GetSwapFeeEstimateAsync(amountSats)`: the SSP's fee to swap leaves worth that amount.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key
