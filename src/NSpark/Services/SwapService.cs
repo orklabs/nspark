@@ -83,6 +83,60 @@ public static class SwapService
     }
 
     /// <summary>
+    /// Select, for each of <paramref name="amountsSats"/>, leaves that exactly cover it, no leaf
+    /// twice; if the leaves cannot, swap once for all the amounts and select again. Returns the
+    /// selections in the order of the amounts.
+    /// </summary>
+    internal static async Task<IReadOnlyList<IReadOnlyList<SparkLeaf>>> SelectLeavesWithSwapAsync(
+        this SparkWallet wallet,
+        IReadOnlyList<long> amountsSats,
+        CancellationToken ct)
+    {
+        if (amountsSats.Count == 0 || amountsSats.Any(a => a <= 0))
+        {
+            throw new ArgumentOutOfRangeException(nameof(amountsSats), "Every target amount must be positive.");
+        }
+
+        var exact = TryExactSelections(await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false), amountsSats);
+        if (exact != null)
+        {
+            return exact;
+        }
+
+        _ = await wallet.RequestLeavesSwapAsync([.. amountsSats], ct).ConfigureAwait(false);
+        var afterSwap = await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false);
+        return TryExactSelections(afterSwap, amountsSats)
+            ?? throw new SparkTransferException(
+                Operation,
+                $"Leaf swap did not produce exact denominations for {string.Join(", ", amountsSats)} sats. Spendable: {string.Join(", ", afterSwap.Select(l => l.ValueSats))} sats.");
+    }
+
+    /// <summary>
+    /// Disjoint exact selections for each amount, the largest amount first so a small one does
+    /// not take a leaf a large one needs; null if any amount cannot be covered.
+    /// </summary>
+    internal static IReadOnlyList<IReadOnlyList<SparkLeaf>>? TryExactSelections(
+        IReadOnlyList<SparkLeaf> leaves, IReadOnlyList<long> amountsSats)
+    {
+        var remaining = leaves.ToList();
+        var selections = new IReadOnlyList<SparkLeaf>[amountsSats.Count];
+        foreach (var index in Enumerable.Range(0, amountsSats.Count).OrderByDescending(i => amountsSats[i]))
+        {
+            var selection = TryExactSelection(remaining, amountsSats[index]);
+            if (selection == null)
+            {
+                return null;
+            }
+
+            selections[index] = selection;
+            var taken = selection.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+            remaining.RemoveAll(l => taken.Contains(l.Id));
+        }
+
+        return selections;
+    }
+
+    /// <summary>
     /// Try to find spendable leaves that exactly sum to the target amount.
     /// Returns null if no exact combination found.
     /// </summary>

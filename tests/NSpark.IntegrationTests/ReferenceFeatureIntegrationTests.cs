@@ -449,6 +449,40 @@ public class ReferenceFeatureIntegrationTests
         await payee.TransferTokensAsync(token!, amount, issuer.GetSparkAddress(), ct: ct);
     }
 
+    [Test, Explicit(MovesSats)]
+    [CancelAfter(600_000)]
+    public async Task A_transfer_to_several_receivers_pays_each_its_amount_in_one_transfer(CancellationToken ct)
+    {
+        var sender = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var b = await _client.CreateWalletAsync(TestSecrets.MnemonicB);
+        var c = await _client.CreateWalletAsync(TestSecrets.MnemonicC);
+        await b.ClaimPendingTransfersAsync(ct);
+        await c.ClaimPendingTransfersAsync(ct);
+        var bBefore = (await b.GetBalanceAsync(ct)).SatsBalance.Owned;
+        var cBefore = (await c.GetBalanceAsync(ct)).SatsBalance.Owned;
+
+        var transfer = await sender.SendToManyAsync([new(b.GetSparkAddress(), 100), new(c.GetSparkAddress(), 150)], ct: ct);
+        TestContext.Out.WriteLine($"sent {transfer.Id}: {transfer.Status}, {transfer.ValueSentByWalletSats} sats");
+        Assert.That(transfer.ValueSentByWalletSats, Is.EqualTo(250));
+
+        await WaitForAsync(
+            async () =>
+            {
+                await b.ClaimPendingTransfersAsync(ct);
+                await c.ClaimPendingTransfersAsync(ct);
+                return (await b.GetBalanceAsync(ct)).SatsBalance.Owned >= bBefore + 100
+                    && (await c.GetBalanceAsync(ct)).SatsBalance.Owned >= cBefore + 150;
+            },
+            "both receivers to claim their share",
+            ct);
+        Assert.That((await b.GetBalanceAsync(ct)).SatsBalance.Owned, Is.EqualTo(bBefore + 100));
+        Assert.That((await c.GetBalanceAsync(ct)).SatsBalance.Owned, Is.EqualTo(cBefore + 150));
+
+        await b.SendAsync(sender.GetSparkAddress(), 100, transferId: null, ct);
+        await c.SendAsync(sender.GetSparkAddress(), 150, transferId: null, ct);
+        await sender.ClaimPendingTransfersAsync(ct);
+    }
+
     [Test]
     [CancelAfter(120_000)]
     public async Task A_wallets_token_transactions_page_by_cursor_and_read_the_same_by_their_hashes(CancellationToken ct)

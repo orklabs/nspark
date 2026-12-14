@@ -427,6 +427,29 @@ public class SparkInvoiceTests
             "an invalid invoice stops the whole call before anything is selected or sent");
     }
 
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task A_send_to_several_receivers_refuses_what_cannot_be_sent_before_selecting_anything(CancellationToken ct)
+    {
+        var state = FakeOperatorState.Accepting();
+
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            var a = SparkAddress.Encode(new Key().PubKey.ToBytes(), SparkNetwork.Regtest);
+            var invoice = await wallet.CreateSatsInvoiceAsync(5, ct: ct);
+            await wallet.Invoking(w => w.SendToManyAsync([], ct: ct)).Should().ThrowAsync<ArgumentException>();
+            await wallet.Invoking(w => w.SendToManyAsync([new(a, 0)], ct: ct)).Should().ThrowAsync<ArgumentException>();
+            await wallet.Invoking(w => w.SendToManyAsync([new(a, long.MaxValue), new(a, 1)], ct: ct))
+                .Should().ThrowAsync<ArgumentException>().WithMessage("*add up*");
+            await wallet.Invoking(w => w.SendToManyAsync([new(a, 1), new(invoice, 5)], ct: ct))
+                .Should().ThrowAsync<SparkConfigurationException>().WithMessage("*Spark invoice*");
+            await wallet.Invoking(w => w.SendToManyAsync([new(a, 1)], transferId: "not-a-uuid", ct: ct))
+                .Should().ThrowAsync<ArgumentException>();
+        });
+
+        state.Methods.Should().NotContain(["query_nodes", "start_transfer_v3"]);
+    }
+
     // ───────────────────────────────── Paying: what is sent ─────────────────────────────────
 
     /// <summary>A leaf a send can sign over: a timelocked node transaction, a refund at 2000 blocks.</summary>
@@ -512,6 +535,42 @@ public class SparkInvoiceTests
 
     [Test]
     [CancelAfter(60_000)]
+    public async Task A_send_to_several_receivers_routes_each_leaf_to_its_receiver_in_one_v3_transfer(CancellationToken ct)
+    {
+        StartTransferV3Request? sent = null;
+        var state = SendStoppedAtStart(bytes => sent = StartTransferV3Request.Parser.ParseFrom(bytes), "start_transfer_v3");
+        var b = new Key().PubKey.ToBytes();
+        var c = new Key().PubKey.ToBytes();
+        var transferId = Guid.NewGuid().ToString("D");
+
+        var send = () => FakeOperator.RunAsync(
+            state,
+            w => w.SendToManyAsync(
+                [new(SparkAddress.Encode(b, SparkNetwork.Regtest), 1024), new(SparkAddress.Encode(c, SparkNetwork.Regtest), 520)],
+                transferId,
+                ct),
+            configure: TwoOperators);
+
+        // The caller chose the id, so a refused start cannot be told from one still in flight.
+        await send.Should().ThrowAsync<SparkSendOutcomeUnknownException>();
+        sent.Should().NotBeNull();
+        sent!.TransferId.Should().Be(transferId);
+        var package = sent.SenderPackages.Should().ContainSingle().Subject;
+        package.ReceiverIdentityPublicKeys.ToDictionary(kv => kv.Key, kv => Convert.ToHexString(kv.Value.Span))
+            .Should().BeEquivalentTo(new Dictionary<string, string>
+            {
+                ["leaf-a"] = Convert.ToHexString(b),
+                ["leaf-b"] = Convert.ToHexString(c),
+                ["leaf-c"] = Convert.ToHexString(c),
+            });
+        package.TransferPackage.LeavesToSend.Select(j => j.LeafId).Should().BeEquivalentTo(["leaf-a", "leaf-b", "leaf-c"]);
+        package.TransferPackage.UserSignature.IsEmpty.Should().BeFalse();
+        sent.ExpiryTime.ToDateTimeOffset().Should().BeCloseTo(DateTimeOffset.UtcNow.AddHours(24), TimeSpan.FromMinutes(5));
+        state.Methods.Should().NotContain("start_transfer_v2");
+    }
+
+    [Test]
+    [CancelAfter(60_000)]
     public async Task A_sats_invoice_is_paid_by_a_transfer_to_its_receiver_that_names_it(CancellationToken ct)
     {
         StartTransferRequest? sent = null;
@@ -536,5 +595,41 @@ public class SparkInvoiceTests
         sent.ReceiverIdentityPublicKey.ToByteArray().Should().Equal(receiver.ToBytes());
         sent.TransferPackage.LeavesToSend.Select(j => j.LeafId).Should().Equal("leaf-a");
         state.Methods.Should().NotContain("start_transfer_v3");
+    }
+
+    // ───────────────────────────────── Leaf selection ─────────────────────────────────
+
+    private static SparkLeaf Leaf(string id, long value) => new(id, "tree", value, "AVAILABLE")
+    {
+        Node = new TreeNode
+        {
+            Id = id,
+            Value = (ulong)value,
+            Status = "AVAILABLE",
+            RefundTx = ByteString.CopyFrom(TestTransactions.NodeTx(2000, (ulong)value, 0x22)),
+        },
+    };
+
+    [Test]
+    public void Several_amounts_get_disjoint_exact_selections_in_their_order()
+    {
+        SparkLeaf[] leaves = [Leaf("a", 1024), Leaf("b", 512), Leaf("c", 256), Leaf("d", 512), Leaf("e", 8)];
+
+        var picks = SwapService.TryExactSelections(leaves, [520, 1536]);
+
+        picks.Should().NotBeNull();
+        picks![0].Sum(l => l.ValueSats).Should().Be(520);
+        picks[1].Sum(l => l.ValueSats).Should().Be(1536);
+        picks[0].Select(l => l.Id).Should().NotIntersectWith(picks[1].Select(l => l.Id));
+    }
+
+    [Test]
+    public void Amounts_the_leaves_cannot_all_cover_get_no_selection()
+    {
+        SparkLeaf[] leaves = [Leaf("a", 1024), Leaf("b", 512)];
+
+        SwapService.TryExactSelections(leaves, [1024, 1024]).Should().BeNull("one 1024 leaf cannot pay twice");
+        SwapService.TryExactSelections(leaves, [100]).Should().BeNull();
+        SwapService.TryExactSelections(leaves, [512, 1024])!.Select(p => p.Single().Id).Should().Equal("b", "a");
     }
 }

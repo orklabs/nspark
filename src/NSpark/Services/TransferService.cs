@@ -30,6 +30,12 @@ public static class TransferService
     internal static readonly TimeSpan TransferExpiry = TimeSpan.FromDays(16);
 
     /// <summary>
+    /// How long a transfer to several receivers may stay unclaimed before its sender can cancel
+    /// it: the reference SDK's <c>DEFAULT_V3_TRANSFER_EXPIRY_MS</c>.
+    /// </summary>
+    internal static readonly TimeSpan MultiReceiverTransferExpiry = TimeSpan.FromHours(24);
+
+    /// <summary>
     /// The transfer types <see cref="GetTransfersAsync"/> lists: the reference SDK's
     /// <c>getTransfers</c> types — Spark transfers, Lightning payments (preimage swaps),
     /// cooperative exits and static deposit claims (UTXO swaps).
@@ -464,6 +470,10 @@ public static class TransferService
             .Select(l => receiverByLeaf[l.Id])
             .DistinctBy(Convert.ToHexString)
             .ToList();
+        if (receivers.Count > 1 && sparkInvoice is not null)
+        {
+            throw new ArgumentException("A transfer to several receivers cannot pay a Spark invoice.", nameof(sparkInvoice));
+        }
 
         var options = wallet.Options;
         var coordinatorClient = wallet.GetCoordinatorClient();
@@ -564,6 +574,8 @@ public static class TransferService
         }
 
         Func<CancellationToken, Task<Transfer>> start;
+        if (receivers.Count == 1)
+        {
             var request = new StartTransferRequest
             {
                 TransferId = transferId,
@@ -580,6 +592,33 @@ public static class TransferService
                 return response.Transfer
                     ?? throw new SparkUntrustedResponseException(Operation, "start_transfer_v2 returned no transfer.");
             };
+        }
+        else
+        {
+            var package = new SenderTransferPackage
+            {
+                OwnerIdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
+                TransferPackage = transferPackage,
+            };
+            foreach (var leaf in selectedLeaves)
+            {
+                package.ReceiverIdentityPublicKeys.Add(leaf.Id, ByteString.CopyFrom(receiverByLeaf[leaf.Id]));
+            }
+
+            var request = new StartTransferV3Request
+            {
+                TransferId = transferId,
+                ExpiryTime = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(
+                    DateTimeOffset.UtcNow + MultiReceiverTransferExpiry),
+            };
+            request.SenderPackages.Add(package);
+            start = async token =>
+            {
+                var response = await coordinatorClient.start_transfer_v3Async(request, headers, cancellationToken: token).ConfigureAwait(false);
+                return response.Transfer
+                    ?? throw new SparkUntrustedResponseException(Operation, "start_transfer_v3 returned no transfer.");
+            };
+        }
 
         var attempted = AttemptedSendOf(
             attempt,

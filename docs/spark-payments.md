@@ -78,6 +78,21 @@ states report a payment that names the invoice but does not meet its terms. `Tra
 Mainnet operators accept only the canonical encoding, with the payment field written last.
 NSpark writes that order and re-encodes the reference SDK's invoices byte for byte.
 
+## Several receivers in one transfer
+
+```csharp
+var transfer = await wallet.SendToManyAsync([
+    new SparkTransferReceiver("spark1…alice", 1_000),
+    new SparkTransferReceiver("spark1…bob", 2_500),
+]);
+```
+
+`SendToManyAsync` is atomic: either every receiver gets its amount or none does. Leaves are
+picked to cover each amount exactly, after one swap if needed. The transfer expires after
+24 hours if a receiver does not claim it. A send whose outcome is unknown is settled as for
+`SendAsync`; pass a `transferId` that you stored first. A receiver that is this wallet gets its
+share as an incoming transfer. Invoices are refused here; use `PaySparkInvoicesAsync` for them.
+
 ## See also
 
 - [`error-handling.md`](error-handling.md): settling sends whose outcome is unknown

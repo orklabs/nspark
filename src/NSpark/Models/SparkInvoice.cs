@@ -135,3 +135,8 @@ public sealed record SparkInvoicePaymentResult(
     IReadOnlyList<PaidTokenInvoices> TokenPayments,
     IReadOnlyList<UnpaidTokenInvoices> TokenFailures,
     IReadOnlyList<UnpaidSparkInvoice> InvalidInvoices);
+
+/// <summary>One receiver of a transfer to several Spark addresses.</summary>
+/// <param name="SparkAddress">The receiver's Spark address (not an invoice).</param>
+/// <param name="AmountSats">The sats it receives.</param>
+public sealed record SparkTransferReceiver(string SparkAddress, long AmountSats);

@@ -1691,6 +1691,15 @@ NSpark.Models.SparkInvoiceStatus.TokenTransactionHashHex.get -> string?
 NSpark.Models.SparkInvoiceStatus.TokenTransactionHashHex.init -> void
 NSpark.Models.SparkInvoiceStatus.TransferId.get -> string?
 NSpark.Models.SparkInvoiceStatus.TransferId.init -> void
+NSpark.Models.SparkTransferReceiver
+NSpark.Models.SparkTransferReceiver.<Clone>$() -> NSpark.Models.SparkTransferReceiver!
+NSpark.Models.SparkTransferReceiver.AmountSats.get -> long
+NSpark.Models.SparkTransferReceiver.AmountSats.init -> void
+NSpark.Models.SparkTransferReceiver.Deconstruct(out string! SparkAddress, out long AmountSats) -> void
+NSpark.Models.SparkTransferReceiver.Equals(NSpark.Models.SparkTransferReceiver? other) -> bool
+NSpark.Models.SparkTransferReceiver.SparkAddress.get -> string!
+NSpark.Models.SparkTransferReceiver.SparkAddress.init -> void
+NSpark.Models.SparkTransferReceiver.SparkTransferReceiver(string! SparkAddress, long AmountSats) -> void
 NSpark.Models.UnpaidSparkInvoice
 NSpark.Models.UnpaidSparkInvoice.<Clone>$() -> NSpark.Models.UnpaidSparkInvoice!
 NSpark.Models.UnpaidSparkInvoice.Deconstruct(out string! Invoice, out System.Exception! Error) -> void
@@ -1734,6 +1743,9 @@ override NSpark.Models.SparkInvoicePaymentResult.ToString() -> string!
 override NSpark.Models.SparkInvoiceStatus.Equals(object? obj) -> bool
 override NSpark.Models.SparkInvoiceStatus.GetHashCode() -> int
 override NSpark.Models.SparkInvoiceStatus.ToString() -> string!
+override NSpark.Models.SparkTransferReceiver.Equals(object? obj) -> bool
+override NSpark.Models.SparkTransferReceiver.GetHashCode() -> int
+override NSpark.Models.SparkTransferReceiver.ToString() -> string!
 override NSpark.Models.UnpaidSparkInvoice.Equals(object? obj) -> bool
 override NSpark.Models.UnpaidSparkInvoice.GetHashCode() -> int
 override NSpark.Models.UnpaidSparkInvoice.ToString() -> string!
@@ -1752,6 +1764,8 @@ static NSpark.Models.SparkInvoicePaymentResult.operator !=(NSpark.Models.SparkIn
 static NSpark.Models.SparkInvoicePaymentResult.operator ==(NSpark.Models.SparkInvoicePaymentResult? left, NSpark.Models.SparkInvoicePaymentResult? right) -> bool
 static NSpark.Models.SparkInvoiceStatus.operator !=(NSpark.Models.SparkInvoiceStatus? left, NSpark.Models.SparkInvoiceStatus? right) -> bool
 static NSpark.Models.SparkInvoiceStatus.operator ==(NSpark.Models.SparkInvoiceStatus? left, NSpark.Models.SparkInvoiceStatus? right) -> bool
+static NSpark.Models.SparkTransferReceiver.operator !=(NSpark.Models.SparkTransferReceiver? left, NSpark.Models.SparkTransferReceiver? right) -> bool
+static NSpark.Models.SparkTransferReceiver.operator ==(NSpark.Models.SparkTransferReceiver? left, NSpark.Models.SparkTransferReceiver? right) -> bool
 static NSpark.Models.UnpaidSparkInvoice.operator !=(NSpark.Models.UnpaidSparkInvoice? left, NSpark.Models.UnpaidSparkInvoice? right) -> bool
 static NSpark.Models.UnpaidSparkInvoice.operator ==(NSpark.Models.UnpaidSparkInvoice? left, NSpark.Models.UnpaidSparkInvoice? right) -> bool
 static NSpark.Models.UnpaidTokenInvoices.operator !=(NSpark.Models.UnpaidTokenInvoices? left, NSpark.Models.UnpaidTokenInvoices? right) -> bool
@@ -1761,6 +1775,7 @@ static NSpark.Services.SparkInvoiceService.CreateSatsInvoiceAsync(this NSpark.Sp
 static NSpark.Services.SparkInvoiceService.CreateTokensInvoiceAsync(this NSpark.SparkWallet! wallet, string? bech32mTokenIdentifier = null, System.UInt128? amount = null, string? memo = null, string? senderSparkAddress = null, System.DateTimeOffset? expiresAt = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
 static NSpark.Services.SparkInvoiceService.PaySparkInvoicesAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IEnumerable<NSpark.Models.SparkInvoicePayment!>! payments, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkInvoicePaymentResult!>!
 static NSpark.Services.SparkInvoiceService.QuerySparkInvoicesAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IEnumerable<string!>! invoices, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkInvoiceStatus!>!>!
+static NSpark.Services.SparkInvoiceService.SendToManyAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IEnumerable<NSpark.Models.SparkTransferReceiver!>! receivers, string? transferId = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!
 NSpark.Exceptions.SparkTokenAllowanceException
 NSpark.Exceptions.SparkTokenAllowanceException.AllowanceId.get -> string?
 NSpark.Exceptions.SparkTokenAllowanceException.AllowanceId.init -> void

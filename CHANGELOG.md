@@ -129,6 +129,8 @@ operator stand-in and, where no funds move, against mainnet:
 
   Invoices are encoded in the canonical field order, with the payment field last. Mainnet
   operators refuse invoices in any other order.
+- **Several receivers in one transfer.** `SendToManyAsync(receivers, transferId)` pays several
+  Spark addresses in one atomic transfer.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key

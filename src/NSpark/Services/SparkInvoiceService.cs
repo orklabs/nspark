@@ -799,6 +799,78 @@ public static class SparkInvoiceService
             ct);
     }
 
+    // ───────────────────────────────── Several receivers ─────────────────────────────────
+
+    /// <summary>
+    /// Send sats to several Spark addresses in one atomic transfer (the reference SDK's
+    /// <c>transferV2</c>): either every receiver gets its amount or none does. Leaves are picked to
+    /// cover each amount exactly, after one swap if they cannot.
+    /// </summary>
+    /// <remarks>
+    /// A failed send is settled as <see cref="TransferService"/>'s <c>SendAsync</c> settles one,
+    /// and <paramref name="transferId"/> works as it does there. A receiver that is this wallet
+    /// gets its share as an incoming transfer, claimed as any other is. Spark invoices are refused,
+    /// as in the reference SDK: pay them with <see cref="PaySparkInvoicesAsync"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">No receivers, or an amount that is not positive.</exception>
+    /// <exception cref="SparkConfigurationException">An address is not a Spark address on the wallet's network, or is an invoice.</exception>
+    public static async Task<SparkTransfer> SendToManyAsync(
+        this SparkWallet wallet,
+        IEnumerable<SparkTransferReceiver> receivers,
+        string? transferId = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentNullException.ThrowIfNull(receivers);
+        var all = receivers.ToList();
+        if (all.Count == 0 || all.Any(r => r is null))
+        {
+            throw new ArgumentException("Pass at least one receiver, and no null.", nameof(receivers));
+        }
+
+        if (all.Any(r => r.AmountSats <= 0))
+        {
+            throw new ArgumentException("Every receiver's amount must be positive.", nameof(receivers));
+        }
+
+        try
+        {
+            _ = all.Aggregate(0L, (sum, r) => checked(sum + r.AmountSats));
+        }
+        catch (OverflowException ex)
+        {
+            throw new ArgumentException("The amounts add up to more than any wallet holds.", nameof(receivers), ex);
+        }
+
+        var keys = all.Select(r => SparkAddress.Decode(r.SparkAddress, wallet.Options.Network)).ToList();
+        var amounts = all.Select(r => r.AmountSats).ToList();
+        var attempt = transferId is null
+            ? new TransferService.SendAttempt(Guid.NewGuid().ToString("D"), EarlierAttempt: false)
+            : new TransferService.SendAttempt(TransferService.CanonicalTransferId(transferId), EarlierAttempt: true);
+
+        return await TransferService.SendResolvingRefusalAsync(
+            attempt,
+            async (sendAttempt, token) =>
+            {
+                var selections = await wallet.SelectLeavesWithSwapAsync(amounts, token).ConfigureAwait(false);
+                var leaves = new List<SparkLeaf>();
+                var receiverByLeaf = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+                for (var i = 0; i < selections.Count; i++)
+                {
+                    foreach (var leaf in selections[i])
+                    {
+                        leaves.Add(leaf);
+                        receiverByLeaf[leaf.Id] = keys[i];
+                    }
+                }
+
+                return await wallet.TransferLeavesAsync(leaves, receiverByLeaf, sparkInvoice: null, sendAttempt, token).ConfigureAwait(false);
+            },
+            wallet.OutcomeOfFailedSendAsync,
+            transfer => TransferMapping.ToModel(transfer, wallet.IdentityPublicKey),
+            ct).ConfigureAwait(false);
+    }
+
     private sealed class ByteArrayComparer : IEqualityComparer<byte[]>
     {
         public static ByteArrayComparer Instance { get; } = new();
