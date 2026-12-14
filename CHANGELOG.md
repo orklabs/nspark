@@ -140,6 +140,9 @@ operator stand-in and, where no funds move, against mainnet:
     wallet derives for its own HTLCs.
   - Two calls build the on-chain spends: `CreateHtlcSenderSpendTxAsync` after the timelock, and
     `CreateHtlcReceiverSpendTxAsync` with the preimage.
+- **HODL invoices.** `CreateLightningHodlInvoiceAsync(amountSats, paymentHash, …)` makes a
+  Lightning invoice for a hash the caller holds. The payment arrives as an HTLC, which is
+  claimed with the preimage.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,

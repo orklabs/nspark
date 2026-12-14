@@ -128,6 +128,8 @@ await receiver.ClaimHtlcAsync(Convert.ToHexString(preimage));
 - **Listing.** `QueryHtlcsAsync(paymentHashes, transferIds, status, role, limit, offset)`
   lists HTLCs where this wallet is the receiver, the sender or both, a page at a time. Each
   `Htlc` reports its status: `WaitingForPreimage`, `PreimageShared` or `Returned`.
+- **Lightning.** A HODL invoice's payment arrives as an HTLC (see
+  [`receiving-invoices.md`](lightning/receiving-invoices.md#hodl-invoices-settle-when-you-choose)).
 
 ### On-chain spends
 

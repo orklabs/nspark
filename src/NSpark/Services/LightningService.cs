@@ -50,22 +50,7 @@ public static class LightningService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        if (descriptionHash is { Length: not 32 })
-        {
-            throw new ArgumentException("descriptionHash must be 32 bytes (SHA-256).", nameof(descriptionHash));
-        }
-        if (amountSats < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(amountSats), amountSats, "amountSats must not be negative.");
-        }
-        if (expirySecs is <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(expirySecs), expirySecs, "expirySecs must be positive.");
-        }
-        if (memo is not null && System.Text.Encoding.UTF8.GetByteCount(memo) > MaxMemoBytes)
-        {
-            throw new ArgumentException($"memo must be at most {MaxMemoBytes} bytes.", nameof(memo));
-        }
+        CheckInvoiceArguments(amountSats, memo, expirySecs, descriptionHash);
 
         // Step 1: per-SO encrypted preimage shares from the signer. The preimage is derived
         // deterministically from transferId inside the signer and never crosses into the
@@ -82,7 +67,110 @@ public static class LightningService
         var paymentHash = preimageBundle.PaymentHash;
         var paymentHashHex = Convert.ToHexString(paymentHash).ToLowerInvariant();
 
-        // Step 2: request the invoice from the SSP.
+        // Step 2: request the invoice from the SSP, and check it is the one asked for before any
+        // preimage share leaves the wallet, as the reference SDK's validateAndCreateLightningInvoice does.
+        var (requestData, invoiceData, decodedInvoice) = await wallet.RequestLightningReceiveAsync(
+            amountSats, paymentHash, memo, expirySecs, receiverIdentityPublicKey, descriptionHash, ct).ConfigureAwait(false);
+
+        // Step 3: store the encrypted shares with the operators. No user signature: the current
+        // protocol reserves that field and the operators never read it (reference SDK 0.6.5).
+        var storeRequest = new StorePreimageShareV2Request
+        {
+            PaymentHash = ByteString.CopyFrom(paymentHash),
+            Threshold = threshold,
+            InvoiceString = invoiceData.EncodedInvoice,
+            UserIdentityPublicKey = ByteString.CopyFrom(receiverIdentityPublicKey ?? wallet.IdentityPublicKey),
+        };
+        foreach (var (soId, encrypted) in preimageBundle.EncryptedShareBySoId)
+        {
+            storeRequest.EncryptedPreimageShares.Add(soId, ByteString.CopyFrom(encrypted));
+        }
+
+        var coordinatorClient = wallet.GetCoordinatorClient();
+        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+        await coordinatorClient.store_preimage_share_v2Async(storeRequest, headers, cancellationToken: ct).ConfigureAwait(false);
+
+        return ToLightningInvoice(requestData, invoiceData, decodedInvoice, paymentHashHex, amountSats);
+    }
+
+    /// <summary>
+    /// Create a HODL invoice (the reference SDK's <c>createLightningHodlInvoice</c>): a Lightning
+    /// invoice for <paramref name="paymentHash"/>, whose preimage the caller holds. Unlike
+    /// <see cref="CreateLightningInvoiceAsync"/>, no preimage share goes to the operators, so a
+    /// payment stays held as an HTLC to this wallet until the caller settles it with
+    /// <see cref="HtlcService.ClaimHtlcAsync"/>, or lets it expire.
+    /// </summary>
+    /// <remarks>The SSP's invoice is checked as <see cref="CreateLightningInvoiceAsync"/> checks it.</remarks>
+    /// <param name="wallet">The wallet the invoice pays.</param>
+    /// <param name="amountSats">The amount; 0 for an amountless invoice.</param>
+    /// <param name="paymentHash">The SHA-256 of the caller's preimage: 64 hex digits, any case.</param>
+    /// <param name="memo">The invoice's description, at most 639 bytes.</param>
+    /// <param name="expirySecs">How long the invoice can be paid; by default as long as the SSP allows.</param>
+    /// <param name="receiverIdentityPublicKey">The wallet the payment goes to, if not this one.</param>
+    /// <param name="descriptionHash">The SHA-256 of a longer description (BOLT-11 <c>h</c>), instead of a memo.</param>
+    /// <param name="ct">Cancels the request.</param>
+    /// <exception cref="ArgumentException">The payment hash is not 32 bytes of hex, or another argument is out of range.</exception>
+    /// <exception cref="SparkUntrustedResponseException">The SSP's invoice is not the one asked for.</exception>
+    public static async Task<LightningInvoice> CreateLightningHodlInvoiceAsync(
+        this SparkWallet wallet,
+        long amountSats,
+        string paymentHash,
+        string? memo = null,
+        int? expirySecs = null,
+        byte[]? receiverIdentityPublicKey = null,
+        byte[]? descriptionHash = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentNullException.ThrowIfNull(paymentHash);
+        if (paymentHash.Length != 64 || !paymentHash.All(Uri.IsHexDigit))
+        {
+            throw new ArgumentException("paymentHash must be 64 hex digits (a SHA-256).", nameof(paymentHash));
+        }
+
+        CheckInvoiceArguments(amountSats, memo, expirySecs, descriptionHash);
+        var hash = Convert.FromHexString(paymentHash);
+        var (requestData, invoiceData, decodedInvoice) = await wallet.RequestLightningReceiveAsync(
+            amountSats, hash, memo, expirySecs, receiverIdentityPublicKey, descriptionHash, ct).ConfigureAwait(false);
+        return ToLightningInvoice(requestData, invoiceData, decodedInvoice, paymentHash.ToLowerInvariant(), amountSats);
+    }
+
+    private static void CheckInvoiceArguments(long amountSats, string? memo, int? expirySecs, byte[]? descriptionHash)
+    {
+        if (descriptionHash is { Length: not 32 })
+        {
+            throw new ArgumentException("descriptionHash must be 32 bytes (SHA-256).", nameof(descriptionHash));
+        }
+        if (amountSats < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(amountSats), amountSats, "amountSats must not be negative.");
+        }
+        if (expirySecs is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(expirySecs), expirySecs, "expirySecs must be positive.");
+        }
+        if (memo is not null && System.Text.Encoding.UTF8.GetByteCount(memo) > MaxMemoBytes)
+        {
+            throw new ArgumentException($"memo must be at most {MaxMemoBytes} bytes.", nameof(memo));
+        }
+    }
+
+    /// <summary>
+    /// The SSP's Lightning receive request for <paramref name="paymentHash"/>, its invoice checked:
+    /// our payment hash, our amount, our network, and no Spark fallback.
+    /// </summary>
+    private static async Task<(LightningReceiveRequestData Request, InvoiceData Invoice, Bolt11Invoice Decoded)> RequestLightningReceiveAsync(
+        this SparkWallet wallet,
+        long amountSats,
+        byte[] paymentHash,
+        string? memo,
+        int? expirySecs,
+        byte[]? receiverIdentityPublicKey,
+        byte[]? descriptionHash,
+        CancellationToken ct)
+    {
+        var options = wallet.Options;
+        var paymentHashHex = Convert.ToHexString(paymentHash).ToLowerInvariant();
         var variables = new Dictionary<string, object?>
         {
             ["network"] = options.Network.GraphQLName(),
@@ -118,25 +206,12 @@ public static class LightningService
             amountSats,
             options.Network);
 
-        // Step 3: store the encrypted shares with the operators. No user signature: the current
-        // protocol reserves that field and the operators never read it (reference SDK 0.6.5).
-        var storeRequest = new StorePreimageShareV2Request
-        {
-            PaymentHash = ByteString.CopyFrom(paymentHash),
-            Threshold = threshold,
-            InvoiceString = invoiceData.EncodedInvoice,
-            UserIdentityPublicKey = ByteString.CopyFrom(receiverIdentityPublicKey ?? wallet.IdentityPublicKey),
-        };
-        foreach (var (soId, encrypted) in preimageBundle.EncryptedShareBySoId)
-        {
-            storeRequest.EncryptedPreimageShares.Add(soId, ByteString.CopyFrom(encrypted));
-        }
+        return (requestData, invoiceData, decodedInvoice);
+    }
 
-        var coordinatorClient = wallet.GetCoordinatorClient();
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-        await coordinatorClient.store_preimage_share_v2Async(storeRequest, headers, cancellationToken: ct).ConfigureAwait(false);
-
-        return new LightningInvoice(
+    private static LightningInvoice ToLightningInvoice(
+        LightningReceiveRequestData requestData, InvoiceData invoiceData, Bolt11Invoice decodedInvoice, string paymentHashHex, long amountSats) =>
+        new(
             PaymentRequest: invoiceData.EncodedInvoice,
             PaymentHash: paymentHashHex,
             AmountSats: amountSats,
@@ -146,7 +221,6 @@ public static class LightningService
                 ? expiresAt
                 : decodedInvoice.ExpiresAt,
             RequestId: requestData.Id);
-    }
 
     /// <summary>
     /// Query the status of a Lightning receive request by its SSP request ID.

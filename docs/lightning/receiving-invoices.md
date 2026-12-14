@@ -218,6 +218,33 @@ var invoice = await wallet.CreateLightningInvoiceAsync(
 This is what `LightningAddressService` does under the hood for
 `PayLightningAddressAsync`.
 
+## HODL invoices (settle when you choose)
+
+A HODL invoice is for a payment hash whose preimage you hold. This is the reference SDK's
+`createLightningHodlInvoice`. No preimage shares go to the operators, so the SSP cannot settle
+the payment by itself. The payment waits as an HTLC to this wallet until you reveal the
+preimage, or until it expires. This lets you take a payment only once you have delivered, or
+tie it to a preimage that someone else reveals.
+
+```csharp
+using System.Security.Cryptography;
+using NSpark.Services;
+
+var preimage = RandomNumberGenerator.GetBytes(32);              // keep it secret until you settle
+var paymentHash = Convert.ToHexString(SHA256.HashData(preimage));
+
+var invoice = await wallet.CreateLightningHodlInvoiceAsync(amountSats: 5_000, paymentHash);
+// … the payer pays invoice.PaymentRequest …
+
+// Settle: reveal the preimage; the HTLC's transfer is released to this wallet and claimed.
+var transfer = await wallet.ClaimHtlcAsync(Convert.ToHexString(preimage));
+```
+
+The SSP's invoice is checked as it is for `CreateLightningInvoiceAsync`: it must carry your
+payment hash, amount and network, and no Spark fallback. `QueryHtlcsAsync(paymentHashes: …)`
+shows whether a payment is waiting. See [`spark-payments.md`](../spark-payments.md#hash-locked-transfers-htlcs)
+for HTLCs in general.
+
 ## Errors
 
 | Exception                          | Cause                                                                |

@@ -806,6 +806,24 @@ public class ReferenceFeatureIntegrationTests
 
     [Test]
     [CancelAfter(120_000)]
+    public async Task A_hodl_invoice_carries_the_callers_payment_hash_and_holds_no_htlc_until_paid(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA, account: IdleAccount);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
+
+        var invoice = await wallet.CreateLightningHodlInvoiceAsync(1_000, hash, memo: "nspark hodl invoice test", expirySecs: 600, ct: ct);
+        var decoded = Bolt11Invoice.Decode(invoice.PaymentRequest);
+        TestContext.Out.WriteLine($"{invoice.PaymentRequest[..40]}…: {decoded.AmountMsat} msat, hash {decoded.PaymentHashHex}, request {invoice.RequestId}");
+        Assert.That(decoded.PaymentHashHex, Is.EqualTo(hash.ToLowerInvariant()));
+        Assert.That(decoded.AmountMsat, Is.EqualTo(1_000_000UL));
+        Assert.That(invoice.PaymentHash, Is.EqualTo(hash.ToLowerInvariant()));
+
+        var held = await wallet.QueryHtlcsAsync(paymentHashes: [hash], role: HtlcRole.ReceiverAndSender, ct: ct);
+        Assert.That(held.Htlcs, Is.Empty, "nothing pays the invoice, so no HTLC holds anything");
+    }
+
+    [Test]
+    [CancelAfter(120_000)]
     public async Task A_wallets_lightning_htlcs_read_back_page_by_page_and_by_their_hashes(CancellationToken ct)
     {
         var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);

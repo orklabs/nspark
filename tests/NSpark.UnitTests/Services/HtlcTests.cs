@@ -226,6 +226,40 @@ public class HtlcTests
 
     [Test]
     [CancelAfter(60_000)]
+    public async Task A_hodl_invoice_is_asked_for_the_callers_hash_checked_and_stores_no_preimage_share(CancellationToken ct)
+    {
+        var invoice = Bolt11InvoiceTests.WithHrp("lnbcrt2500u");
+        var ssp = new FakeSspHandler(r => r.Query.Contains("request_lightning_receive", StringComparison.Ordinal)
+            ? "{\"request_lightning_receive\":{\"request\":{\"id\":\"receive-1\",\"invoice\":{\"encoded_invoice\":\"" + invoice
+                + "\",\"payment_hash\":\"" + Bolt11InvoiceTests.SpecPaymentHashHex + "\",\"expires_at\":\"2030-01-01T00:00:00Z\"},\"status\":\"INVOICE_CREATED\"}}}"
+            : "null");
+        var state = FakeOperatorState.Accepting();
+        await FakeOperator.RunAsync(
+            state,
+            async wallet =>
+            {
+                var created = await wallet.CreateLightningHodlInvoiceAsync(250_000, Bolt11InvoiceTests.SpecPaymentHashHex.ToUpperInvariant(), memo: "coffee", ct: ct);
+
+                created.PaymentRequest.Should().Be(invoice);
+                created.PaymentHash.Should().Be(Bolt11InvoiceTests.SpecPaymentHashHex);
+                created.RequestId.Should().Be("receive-1");
+                var request = ssp.Requests.Should().ContainSingle().Subject;
+                request.Variable("payment_hash").GetString().Should().Be(Bolt11InvoiceTests.SpecPaymentHashHex);
+                request.Variable("amount_sats").GetInt64().Should().Be(250_000);
+
+                // Another hash than the invoice's is not believed; a malformed one is never sent.
+                await wallet.Invoking(w => w.CreateLightningHodlInvoiceAsync(250_000, Convert.ToHexString(s_hash), ct: ct))
+                    .Should().ThrowAsync<SparkUntrustedResponseException>();
+                await wallet.Invoking(w => w.CreateLightningHodlInvoiceAsync(250_000, "abcd", ct: ct)).Should().ThrowAsync<ArgumentException>();
+                ssp.Requests.Should().HaveCount(2);
+            },
+            ssp);
+
+        state.Methods.Should().NotContain("store_preimage_share_v2");
+    }
+
+    [Test]
+    [CancelAfter(60_000)]
     public async Task The_sender_spends_an_htlc_output_after_its_timelock_and_the_receiver_with_the_preimage(CancellationToken ct)
     {
         using var connection = FakeOperator.Connect(FakeOperatorState.Accepting());
