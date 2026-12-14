@@ -53,6 +53,9 @@ internal sealed class SparkTaggedHash
         return this;
     }
 
+    /// <summary>Append a length-prefixed UTF-8 string, as the reference SDK's <c>addString</c>.</summary>
+    public SparkTaggedHash AddString(string value) => AddBytes(Encoding.UTF8.GetBytes(value));
+
     /// <summary>Append a length-prefixed uint64 value.</summary>
     public SparkTaggedHash AddUInt64(ulong value)
     {

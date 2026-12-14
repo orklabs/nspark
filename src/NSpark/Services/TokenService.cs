@@ -25,7 +25,9 @@ namespace NSpark.Services;
 public static class TokenService
 {
     private const uint QueryTokenOutputsPageSize = 100;
-    private const int MaxTokenOutputsPerTx = 500;
+
+    /// <summary>The most outputs one token transaction may spend: the reference SDK's <c>MAX_TOKEN_OUTPUTS_TX</c>.</summary>
+    internal const int MaxTokenOutputsPerTx = 500;
 
     /// <summary>The reference SDK's default <c>tokenOptimizationOptions.minOutputsThreshold</c>.</summary>
     public const int DefaultConsolidationThreshold = 50;

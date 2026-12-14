@@ -494,6 +494,123 @@ public class ReferenceFeatureIntegrationTests
         Assert.That(l1, Does.StartWith("bc1q"));
     }
 
+    [Test]
+    [CancelAfter(180_000)]
+    public async Task An_allowance_on_a_token_the_owner_does_not_hold_is_granted_listed_verified_and_revoked(CancellationToken ct)
+    {
+        var token = await NspkAsync(ct);
+        var owner = await _client.CreateWalletAsync(TestSecrets.MnemonicA, account: IdleAccount);
+        var spender = await _client.CreateWalletAsync(TestSecrets.MnemonicB, account: IdleAccount);
+        Assume.That(await TokenBalanceAsync(owner, token, ct), Is.EqualTo(UInt128.Zero), "the owner must hold none of the token, so the grant is worth nothing");
+
+        // A grant a failed run left would refuse a new one for this spender and token.
+        foreach (var stale in await owner.QueryTokenAllowancesAsync(owner.GetSparkAddress(), spender.GetSparkAddress(), token, ct: ct))
+        {
+            await owner.RevokeTokenAllowanceAsync(stale.AllowanceId, ct);
+        }
+
+        var granted = await owner.CreateTokenAllowanceAsync(
+            spender.GetSparkAddress(), token, TokenAllowanceLimit.Of(2), TokenAllowanceLimit.Of(5), DateTimeOffset.UtcNow.AddHours(1), ct: ct);
+        TestContext.Out.WriteLine($"granted {granted.AllowanceId}: {granted.PerTransaction} a pull, {granted.Total} in all, until {granted.ExpiresAt:O}");
+        try
+        {
+            var listed = (await owner.QueryTokenAllowancesAsync(bech32mTokenIdentifier: token, ct: ct)).Single(a => a.AllowanceId == granted.AllowanceId);
+            TestContext.Out.WriteLine($"listed: {listed.State}, spent {listed.SpentAmount}");
+            Assert.That(listed with { SpentAmount = UInt128.Zero }, Is.EqualTo(granted with { RecipientAllowlist = listed.RecipientAllowlist }));
+            Assert.That(listed.RecipientAllowlist, Is.Empty);
+            var held = await spender.QueryTokenAllowancesAsync(spenderSparkAddress: spender.GetSparkAddress(), ct: ct);
+            Assert.That(held.Select(a => a.AllowanceId), Does.Contain(granted.AllowanceId));
+
+            try
+            {
+                var second = await owner.CreateTokenAllowanceAsync(
+                    spender.GetSparkAddress(), token, TokenAllowanceLimit.Of(1), TokenAllowanceLimit.Of(1), DateTimeOffset.UtcNow.AddHours(1), ct: ct);
+                await owner.RevokeTokenAllowanceAsync(second.AllowanceId, ct);
+                Assert.Fail("A second active grant to the same spender on the same token was accepted.");
+            }
+            catch (SparkTokenAllowanceException ex)
+            {
+                TestContext.Out.WriteLine($"a second grant: {ex.Failure}: {ex.Message}");
+                Assert.That(ex.Failure, Is.EqualTo(TokenAllowanceFailure.AlreadyActive));
+            }
+
+            // The spender finds the grant, verifies it and reads the owner's outputs, of which
+            // there are none: nothing is signed or sent.
+            var pull = Assert.ThrowsAsync<SparkConfigurationException>(() => spender.StartAllowancePullAsync(
+                granted.AllowanceId, owner.GetSparkAddress(), token, [new(spender.GetSparkAddress(), 1)], ct));
+            TestContext.Out.WriteLine($"a pull: {pull!.Message}");
+            Assert.That(pull.Message, Does.Contain("Insufficient"));
+        }
+        finally
+        {
+            var revocation = await owner.RevokeTokenAllowanceAsync(granted.AllowanceId, CancellationToken.None);
+            TestContext.Out.WriteLine($"revoked; applied by {revocation.AppliedOperatorPublicKeys.Count} operator(s)");
+        }
+
+        var revoked = (await owner.QueryTokenAllowancesAsync(bech32mTokenIdentifier: token, includeInactive: true, ct: ct))
+            .Single(a => a.AllowanceId == granted.AllowanceId);
+        Assert.That(revoked.State, Is.EqualTo(TokenAllowanceState.Revoked));
+        var afterRevoke = Assert.ThrowsAsync<SparkTokenAllowanceException>(() => spender.StartAllowancePullAsync(
+            granted.AllowanceId, owner.GetSparkAddress(), token, [new(spender.GetSparkAddress(), 1)], ct));
+        Assert.That(afterRevoke!.Failure, Is.EqualTo(TokenAllowanceFailure.Revoked));
+    }
+
+    [Test, Explicit(MovesNspk)]
+    [CancelAfter(600_000)]
+    public async Task A_spender_pulls_within_an_allowance_is_refused_beyond_it_and_the_owner_revokes_it(CancellationToken ct)
+    {
+        var token = await NspkAsync(ct);
+        var owner = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var spender = await _client.CreateWalletAsync(TestSecrets.MnemonicB);
+        foreach (var stale in await owner.QueryTokenAllowancesAsync(owner.GetSparkAddress(), spender.GetSparkAddress(), token, ct: ct))
+        {
+            await owner.RevokeTokenAllowanceAsync(stale.AllowanceId, ct);
+        }
+
+        if (await TokenBalanceAsync(owner, token, ct) < 3)
+        {
+            await owner.MintTokensAsync(token, 3, ct);
+        }
+
+        var before = await TokenBalanceAsync(spender, token, ct);
+        var granted = await owner.CreateTokenAllowanceAsync(
+            spender.GetSparkAddress(), token, TokenAllowanceLimit.Of(2), TokenAllowanceLimit.Of(3), DateTimeOffset.UtcNow.AddHours(1), ct: ct);
+        TestContext.Out.WriteLine($"granted {granted.AllowanceId}");
+        try
+        {
+            var pull = await spender.StartAllowancePullAsync(granted.AllowanceId, owner.GetSparkAddress(), token, [new(spender.GetSparkAddress(), 2)], ct);
+            TestContext.Out.WriteLine($"pull spends {pull.SpentOutputs.Count} output(s), pays {string.Join(", ", pull.Outputs.Select(o => o.Amount))}");
+            var pulled = await spender.CommitAllowancePullAsync(pull, ct);
+            TestContext.Out.WriteLine($"pulled by {pulled.TransactionHash}");
+            await WaitForAsync(async () => await TokenBalanceAsync(spender, token, ct) >= before + 2, "the spender to hold what it pulled", ct);
+
+            var record = (await spender.QueryTokenTransactionsByHashAsync([pulled.TransactionHash], ct)).Single();
+            Assert.That(record.Outputs.Any(o => o.OwnerPublicKeyHex == spender.IdentityPublicKeyHex && o.Amount == 2), Is.True);
+            var spent = (await owner.QueryTokenAllowancesAsync(bech32mTokenIdentifier: token, ct: ct)).Single(a => a.AllowanceId == granted.AllowanceId);
+            TestContext.Out.WriteLine($"spent {spent.SpentAmount} of {spent.Total}");
+            Assert.That(spent.SpentAmount, Is.EqualTo((UInt128)2));
+
+            // 2 more would take 4 of the 3 granted: the operators refuse it.
+            var over = await spender.StartAllowancePullAsync(granted.AllowanceId, owner.GetSparkAddress(), token, [new(spender.GetSparkAddress(), 2)], ct);
+            var refused = Assert.CatchAsync(() => spender.CommitAllowancePullAsync(over, ct));
+            TestContext.Out.WriteLine($"beyond the total: {refused!.GetType().Name}: {refused.Message}");
+            Assert.That(refused, Is.InstanceOf<SparkTokenAllowanceException>());
+        }
+        finally
+        {
+            await owner.RevokeTokenAllowanceAsync(granted.AllowanceId, CancellationToken.None);
+            var received = await TokenBalanceAsync(spender, token, CancellationToken.None) - before;
+            if (received > 0)
+            {
+                await spender.TransferTokensAsync(token, received, owner.GetSparkAddress(), ct: CancellationToken.None);
+            }
+        }
+
+        var afterRevoke = Assert.ThrowsAsync<SparkTokenAllowanceException>(() => spender.StartAllowancePullAsync(
+            granted.AllowanceId, owner.GetSparkAddress(), token, [new(spender.GetSparkAddress(), 1)], ct));
+        Assert.That(afterRevoke!.Failure, Is.EqualTo(TokenAllowanceFailure.Revoked));
+    }
+
     [Test, Explicit(MovesNspk)]
     [CancelAfter(600_000)]
     public async Task A_batch_transfer_pays_several_receivers_in_one_transaction_that_reads_back_by_its_hash(CancellationToken ct)

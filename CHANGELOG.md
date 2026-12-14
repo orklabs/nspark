@@ -112,6 +112,12 @@ operator stand-in and, where no funds move, against mainnet:
   - `OptimizeTokenOutputsAsync(threshold, maxOutputs)` merges a token's outputs once the wallet
     holds more than `threshold` of them.
   - `GetTokenL1Address()` returns the P2WPKH address of the identity key.
+- **Token allowances.**
+  - `CreateTokenAllowanceAsync` lets a spender pull this wallet's outputs of one token within
+    limits: a per-transaction cap, a total, an expiry and an optional recipient allow-list.
+  - `RevokeTokenAllowanceAsync` revokes one, and `QueryTokenAllowancesAsync` lists them.
+  - A spender pulls in two steps: `StartAllowancePullAsync`, then `CommitAllowancePullAsync`.
+  - A refusal throws `SparkTokenAllowanceException`, with a `TokenAllowanceFailure`.
 - **Spark invoices.**
   - `CreateSatsInvoiceAsync` and `CreateTokensInvoiceAsync` make signed invoices encoded as
     Spark addresses. Amount, memo, payer and expiry are each optional.

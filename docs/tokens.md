@@ -73,6 +73,49 @@ SDK would only log.
 `GetTokenL1Address()` returns the P2WPKH address of the identity key, which is where the
 reference SDK expects L1 token activity for this wallet. It is computed locally.
 
+## Allowances
+
+An owner can let a spender pull the owner's outputs of one token, within limits, until an
+expiry.
+
+```csharp
+// The owner grants.
+var allowance = await owner.CreateTokenAllowanceAsync(
+    spenderSparkAddress: "spark1…spender",
+    bech32mTokenIdentifier: "btkn1…",
+    perTransaction: TokenAllowanceLimit.Of(1_000),
+    total: TokenAllowanceLimit.Of(10_000),
+    expiresAt: DateTimeOffset.UtcNow.AddDays(30),
+    recipientAllowlist: ["spark1…shop"]);          // optional
+
+// The spender pulls, in two steps.
+var pull = await spender.StartAllowancePullAsync(
+    allowance.AllowanceId, ownerSparkAddress: "spark1…owner", "btkn1…",
+    [new TokenAllowancePullOutput("spark1…shop", 500)]);
+var transfer = await spender.CommitAllowancePullAsync(pull);
+
+// The owner lists and revokes.
+var mine = await owner.QueryTokenAllowancesAsync();
+await owner.RevokeTokenAllowanceAsync(allowance.AllowanceId);
+```
+
+- **Signing.** The owner signs the terms with the identity key, and every operator commits
+  them. Each allowance an answer reports is checked against the owner's signature. A revoked
+  one is also checked against the revocation's signature.
+- **Statements.** The statements hash to the reference SDK's four frozen test vectors.
+- **Limits.** `TokenAllowanceLimit.Unlimited` sets no ceiling. `total` may not be below
+  `perTransaction`. An allowance can name at most 256 recipients.
+- **Pulls.** `StartAllowancePullAsync` checks the pull against the allowance as a preflight,
+  then prepares the transaction. `CommitAllowancePullAsync` sends it, and every operator
+  enforces the allowance itself.
+- **Refusals** throw `SparkTokenAllowanceException`, whose `Failure` says why: for example
+  `Expired`, `Revoked`, `BudgetExhausted`, `PerTransactionCapExceeded`, `RecipientNotAllowed`
+  or `AlreadyActive`.
+- **Revocation** is final: the id can never be used again. A revocation is stamped with the
+  operators' clock. If that clock is too far from this machine's,
+  `SparkConfigurationException` is thrown, because a grant stamped in the future could never
+  be revoked.
+
 ## Freezing a holder's outputs (issuers)
 
 The issuer of a token created as freezable can freeze a holder's outputs of it, and release

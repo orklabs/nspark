@@ -1761,6 +1761,86 @@ static NSpark.Services.SparkInvoiceService.CreateSatsInvoiceAsync(this NSpark.Sp
 static NSpark.Services.SparkInvoiceService.CreateTokensInvoiceAsync(this NSpark.SparkWallet! wallet, string? bech32mTokenIdentifier = null, System.UInt128? amount = null, string? memo = null, string? senderSparkAddress = null, System.DateTimeOffset? expiresAt = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
 static NSpark.Services.SparkInvoiceService.PaySparkInvoicesAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IEnumerable<NSpark.Models.SparkInvoicePayment!>! payments, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkInvoicePaymentResult!>!
 static NSpark.Services.SparkInvoiceService.QuerySparkInvoicesAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IEnumerable<string!>! invoices, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkInvoiceStatus!>!>!
+NSpark.Exceptions.SparkTokenAllowanceException
+NSpark.Exceptions.SparkTokenAllowanceException.AllowanceId.get -> string?
+NSpark.Exceptions.SparkTokenAllowanceException.AllowanceId.init -> void
+NSpark.Exceptions.SparkTokenAllowanceException.Failure.get -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.SparkTokenAllowanceException.SparkTokenAllowanceException(string! operation, NSpark.Exceptions.TokenAllowanceFailure failure, string! message) -> void
+NSpark.Exceptions.SparkTokenAllowanceException.SparkTokenAllowanceException(string! operation, NSpark.Exceptions.TokenAllowanceFailure failure, string! message, System.Exception! innerException) -> void
+NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.AlreadyActive = 8 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.BudgetExhausted = 4 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.Expired = 2 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.MixedAuthorization = 6 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.NotFound = 0 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.NotSpendable = 7 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.PerTransactionCapExceeded = 3 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.QuotaExceeded = 9 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.RecipientNotAllowed = 5 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.Revoked = 1 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.RevokedCannotRecreate = 10 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Exceptions.TokenAllowanceFailure.TermsMismatch = 11 -> NSpark.Exceptions.TokenAllowanceFailure
+NSpark.Models.PreparedAllowancePull
+NSpark.Models.PreparedAllowancePull.AllowanceId.get -> string!
+NSpark.Models.PreparedAllowancePull.Outputs.get -> System.Collections.Generic.IReadOnlyList<(string! ReceiverPublicKeyHex, System.UInt128 Amount)>!
+NSpark.Models.PreparedAllowancePull.OwnerPublicKeyHex.get -> string!
+NSpark.Models.PreparedAllowancePull.SpentOutputs.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenOutputReference!>!
+NSpark.Models.PreparedAllowancePull.TokenIdentifier.get -> string!
+NSpark.Models.PreparedAllowancePull.TransactionHashHex.get -> string!
+NSpark.Models.TokenAllowance
+NSpark.Models.TokenAllowance.<Clone>$() -> NSpark.Models.TokenAllowance!
+NSpark.Models.TokenAllowance.AllowanceId.get -> string!
+NSpark.Models.TokenAllowance.AllowanceId.init -> void
+NSpark.Models.TokenAllowance.Deconstruct(out string! AllowanceId, out string! OwnerPublicKeyHex, out string! SpenderPublicKeyHex, out string! TokenIdentifier, out NSpark.Models.TokenAllowanceLimit! PerTransaction, out NSpark.Models.TokenAllowanceLimit! Total, out System.Collections.Generic.IReadOnlyList<string!>! RecipientAllowlist, out System.DateTimeOffset ExpiresAt, out System.UInt128 SpentAmount, out NSpark.Models.TokenAllowanceState State) -> void
+NSpark.Models.TokenAllowance.Equals(NSpark.Models.TokenAllowance? other) -> bool
+NSpark.Models.TokenAllowance.ExpiresAt.get -> System.DateTimeOffset
+NSpark.Models.TokenAllowance.ExpiresAt.init -> void
+NSpark.Models.TokenAllowance.OwnerPublicKeyHex.get -> string!
+NSpark.Models.TokenAllowance.OwnerPublicKeyHex.init -> void
+NSpark.Models.TokenAllowance.PerTransaction.get -> NSpark.Models.TokenAllowanceLimit!
+NSpark.Models.TokenAllowance.PerTransaction.init -> void
+NSpark.Models.TokenAllowance.RecipientAllowlist.get -> System.Collections.Generic.IReadOnlyList<string!>!
+NSpark.Models.TokenAllowance.RecipientAllowlist.init -> void
+NSpark.Models.TokenAllowance.SpenderPublicKeyHex.get -> string!
+NSpark.Models.TokenAllowance.SpenderPublicKeyHex.init -> void
+NSpark.Models.TokenAllowance.SpentAmount.get -> System.UInt128
+NSpark.Models.TokenAllowance.SpentAmount.init -> void
+NSpark.Models.TokenAllowance.State.get -> NSpark.Models.TokenAllowanceState
+NSpark.Models.TokenAllowance.State.init -> void
+NSpark.Models.TokenAllowance.TokenAllowance(string! AllowanceId, string! OwnerPublicKeyHex, string! SpenderPublicKeyHex, string! TokenIdentifier, NSpark.Models.TokenAllowanceLimit! PerTransaction, NSpark.Models.TokenAllowanceLimit! Total, System.Collections.Generic.IReadOnlyList<string!>! RecipientAllowlist, System.DateTimeOffset ExpiresAt, System.UInt128 SpentAmount, NSpark.Models.TokenAllowanceState State) -> void
+NSpark.Models.TokenAllowance.TokenIdentifier.get -> string!
+NSpark.Models.TokenAllowance.TokenIdentifier.init -> void
+NSpark.Models.TokenAllowance.Total.get -> NSpark.Models.TokenAllowanceLimit!
+NSpark.Models.TokenAllowance.Total.init -> void
+NSpark.Models.TokenAllowanceLimit
+NSpark.Models.TokenAllowanceLimit.<Clone>$() -> NSpark.Models.TokenAllowanceLimit!
+NSpark.Models.TokenAllowanceLimit.Amount.get -> System.UInt128?
+NSpark.Models.TokenAllowanceLimit.Equals(NSpark.Models.TokenAllowanceLimit? other) -> bool
+NSpark.Models.TokenAllowanceLimit.IsUnlimited.get -> bool
+NSpark.Models.TokenAllowancePullOutput
+NSpark.Models.TokenAllowancePullOutput.<Clone>$() -> NSpark.Models.TokenAllowancePullOutput!
+NSpark.Models.TokenAllowancePullOutput.Amount.get -> System.UInt128
+NSpark.Models.TokenAllowancePullOutput.Amount.init -> void
+NSpark.Models.TokenAllowancePullOutput.Deconstruct(out string! ReceiverSparkAddress, out System.UInt128 Amount) -> void
+NSpark.Models.TokenAllowancePullOutput.Equals(NSpark.Models.TokenAllowancePullOutput? other) -> bool
+NSpark.Models.TokenAllowancePullOutput.ReceiverSparkAddress.get -> string!
+NSpark.Models.TokenAllowancePullOutput.ReceiverSparkAddress.init -> void
+NSpark.Models.TokenAllowancePullOutput.TokenAllowancePullOutput(string! ReceiverSparkAddress, System.UInt128 Amount) -> void
+NSpark.Models.TokenAllowanceRevocation
+NSpark.Models.TokenAllowanceRevocation.<Clone>$() -> NSpark.Models.TokenAllowanceRevocation!
+NSpark.Models.TokenAllowanceRevocation.AllowanceId.get -> string!
+NSpark.Models.TokenAllowanceRevocation.AllowanceId.init -> void
+NSpark.Models.TokenAllowanceRevocation.AppliedOperatorPublicKeys.get -> System.Collections.Generic.IReadOnlyList<string!>!
+NSpark.Models.TokenAllowanceRevocation.AppliedOperatorPublicKeys.init -> void
+NSpark.Models.TokenAllowanceRevocation.Deconstruct(out string! AllowanceId, out System.Collections.Generic.IReadOnlyList<string!>! AppliedOperatorPublicKeys) -> void
+NSpark.Models.TokenAllowanceRevocation.Equals(NSpark.Models.TokenAllowanceRevocation? other) -> bool
+NSpark.Models.TokenAllowanceRevocation.TokenAllowanceRevocation(string! AllowanceId, System.Collections.Generic.IReadOnlyList<string!>! AppliedOperatorPublicKeys) -> void
+NSpark.Models.TokenAllowanceState
+NSpark.Models.TokenAllowanceState.Active = 1 -> NSpark.Models.TokenAllowanceState
+NSpark.Models.TokenAllowanceState.Exhausted = 3 -> NSpark.Models.TokenAllowanceState
+NSpark.Models.TokenAllowanceState.Expired = 4 -> NSpark.Models.TokenAllowanceState
+NSpark.Models.TokenAllowanceState.Revoked = 2 -> NSpark.Models.TokenAllowanceState
+NSpark.Models.TokenAllowanceState.Unspecified = 0 -> NSpark.Models.TokenAllowanceState
 NSpark.Models.TokenOutputConsolidation
 NSpark.Models.TokenOutputConsolidation.<Clone>$() -> NSpark.Models.TokenOutputConsolidation!
 NSpark.Models.TokenOutputConsolidation.Deconstruct(out string! TransactionHash, out int OutputsSpent, out System.Collections.Generic.IReadOnlyList<string!>! TokenIdentifiers) -> void
@@ -1857,11 +1937,25 @@ NSpark.Models.TokenTransferOutput.ReceiverSparkAddress.init -> void
 NSpark.Models.TokenTransferOutput.TokenIdentifier.get -> string!
 NSpark.Models.TokenTransferOutput.TokenIdentifier.init -> void
 NSpark.Models.TokenTransferOutput.TokenTransferOutput(string! TokenIdentifier, System.UInt128 Amount, string! ReceiverSparkAddress) -> void
+NSpark.Services.TokenAllowanceService
 NSpark.Services.TokenHistoryService
+const NSpark.Services.TokenAllowanceService.MaxRecipients = 256 -> int
 const NSpark.Services.TokenHistoryService.DefaultPageSize = 50 -> int
 const NSpark.Services.TokenHistoryService.MaxPageSize = 1000 -> int
 const NSpark.Services.TokenService.DefaultConsolidationThreshold = 50 -> int
 const NSpark.Services.TokenService.DefaultMaxOutputsToConsolidate = 300 -> int
+override NSpark.Models.TokenAllowance.Equals(object? obj) -> bool
+override NSpark.Models.TokenAllowance.GetHashCode() -> int
+override NSpark.Models.TokenAllowance.ToString() -> string!
+override NSpark.Models.TokenAllowanceLimit.Equals(object? obj) -> bool
+override NSpark.Models.TokenAllowanceLimit.GetHashCode() -> int
+override NSpark.Models.TokenAllowanceLimit.ToString() -> string!
+override NSpark.Models.TokenAllowancePullOutput.Equals(object? obj) -> bool
+override NSpark.Models.TokenAllowancePullOutput.GetHashCode() -> int
+override NSpark.Models.TokenAllowancePullOutput.ToString() -> string!
+override NSpark.Models.TokenAllowanceRevocation.Equals(object? obj) -> bool
+override NSpark.Models.TokenAllowanceRevocation.GetHashCode() -> int
+override NSpark.Models.TokenAllowanceRevocation.ToString() -> string!
 override NSpark.Models.TokenOutputConsolidation.Equals(object? obj) -> bool
 override NSpark.Models.TokenOutputConsolidation.GetHashCode() -> int
 override NSpark.Models.TokenOutputConsolidation.ToString() -> string!
@@ -1880,6 +1974,16 @@ override NSpark.Models.TokenTransactionRecord.ToString() -> string!
 override NSpark.Models.TokenTransferOutput.Equals(object? obj) -> bool
 override NSpark.Models.TokenTransferOutput.GetHashCode() -> int
 override NSpark.Models.TokenTransferOutput.ToString() -> string!
+static NSpark.Models.TokenAllowance.operator !=(NSpark.Models.TokenAllowance? left, NSpark.Models.TokenAllowance? right) -> bool
+static NSpark.Models.TokenAllowance.operator ==(NSpark.Models.TokenAllowance? left, NSpark.Models.TokenAllowance? right) -> bool
+static NSpark.Models.TokenAllowanceLimit.Of(System.UInt128 amount) -> NSpark.Models.TokenAllowanceLimit!
+static NSpark.Models.TokenAllowanceLimit.Unlimited.get -> NSpark.Models.TokenAllowanceLimit!
+static NSpark.Models.TokenAllowanceLimit.operator !=(NSpark.Models.TokenAllowanceLimit? left, NSpark.Models.TokenAllowanceLimit? right) -> bool
+static NSpark.Models.TokenAllowanceLimit.operator ==(NSpark.Models.TokenAllowanceLimit? left, NSpark.Models.TokenAllowanceLimit? right) -> bool
+static NSpark.Models.TokenAllowancePullOutput.operator !=(NSpark.Models.TokenAllowancePullOutput? left, NSpark.Models.TokenAllowancePullOutput? right) -> bool
+static NSpark.Models.TokenAllowancePullOutput.operator ==(NSpark.Models.TokenAllowancePullOutput? left, NSpark.Models.TokenAllowancePullOutput? right) -> bool
+static NSpark.Models.TokenAllowanceRevocation.operator !=(NSpark.Models.TokenAllowanceRevocation? left, NSpark.Models.TokenAllowanceRevocation? right) -> bool
+static NSpark.Models.TokenAllowanceRevocation.operator ==(NSpark.Models.TokenAllowanceRevocation? left, NSpark.Models.TokenAllowanceRevocation? right) -> bool
 static NSpark.Models.TokenOutputConsolidation.operator !=(NSpark.Models.TokenOutputConsolidation? left, NSpark.Models.TokenOutputConsolidation? right) -> bool
 static NSpark.Models.TokenOutputConsolidation.operator ==(NSpark.Models.TokenOutputConsolidation? left, NSpark.Models.TokenOutputConsolidation? right) -> bool
 static NSpark.Models.TokenTransactionFilter.operator !=(NSpark.Models.TokenTransactionFilter? left, NSpark.Models.TokenTransactionFilter? right) -> bool
@@ -1892,6 +1996,11 @@ static NSpark.Models.TokenTransactionRecord.operator !=(NSpark.Models.TokenTrans
 static NSpark.Models.TokenTransactionRecord.operator ==(NSpark.Models.TokenTransactionRecord? left, NSpark.Models.TokenTransactionRecord? right) -> bool
 static NSpark.Models.TokenTransferOutput.operator !=(NSpark.Models.TokenTransferOutput? left, NSpark.Models.TokenTransferOutput? right) -> bool
 static NSpark.Models.TokenTransferOutput.operator ==(NSpark.Models.TokenTransferOutput? left, NSpark.Models.TokenTransferOutput? right) -> bool
+static NSpark.Services.TokenAllowanceService.CommitAllowancePullAsync(this NSpark.SparkWallet! wallet, NSpark.Models.PreparedAllowancePull! pull, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenTransferResult!>!
+static NSpark.Services.TokenAllowanceService.CreateTokenAllowanceAsync(this NSpark.SparkWallet! wallet, string! spenderSparkAddress, string! bech32mTokenIdentifier, NSpark.Models.TokenAllowanceLimit! perTransaction, NSpark.Models.TokenAllowanceLimit! total, System.DateTimeOffset expiresAt, System.Collections.Generic.IEnumerable<string!>? recipientAllowlist = null, string? allowanceId = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenAllowance!>!
+static NSpark.Services.TokenAllowanceService.QueryTokenAllowancesAsync(this NSpark.SparkWallet! wallet, string? ownerSparkAddress = null, string? spenderSparkAddress = null, string? bech32mTokenIdentifier = null, bool includeInactive = false, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenAllowance!>!>!
+static NSpark.Services.TokenAllowanceService.RevokeTokenAllowanceAsync(this NSpark.SparkWallet! wallet, string! allowanceId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenAllowanceRevocation!>!
+static NSpark.Services.TokenAllowanceService.StartAllowancePullAsync(this NSpark.SparkWallet! wallet, string! allowanceId, string! ownerSparkAddress, string! bech32mTokenIdentifier, System.Collections.Generic.IEnumerable<NSpark.Models.TokenAllowancePullOutput!>! outputs, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.PreparedAllowancePull!>!
 static NSpark.Services.TokenHistoryService.GetTokenL1Address(this NSpark.SparkWallet! wallet) -> string!
 static NSpark.Services.TokenHistoryService.QueryTokenTransactionsAsync(this NSpark.SparkWallet! wallet, NSpark.Models.TokenTransactionFilter? filter = null, int pageSize = 50, string? cursor = null, NSpark.Models.TokenTransactionPageDirection direction = NSpark.Models.TokenTransactionPageDirection.Next, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenTransactionPage!>!
 static NSpark.Services.TokenHistoryService.QueryTokenTransactionsByHashAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IEnumerable<string!>! transactionHashesHex, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenTransactionRecord!>!>!
