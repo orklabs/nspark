@@ -63,7 +63,7 @@ Console.WriteLine($"Incoming:  {balance.SatsBalance.Incoming} sats (pending clai
 await foreach (var evt in wallet.SubscribeEventsAsync(cancellationToken))
 {
     if (evt is TransferReceivedEvent received)
-        Console.WriteLine($"+{received.Transfer.TotalValueSats} sats");
+        Console.WriteLine($"+{received.Transfer.ValueReceivedByWalletSats} sats");
 }
 ```
 

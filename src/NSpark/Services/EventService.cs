@@ -26,9 +26,11 @@ public static class EventService
     ///   forever — 1 s doubling to 15 s between attempts — with a <see cref="ReconnectingEvent"/>
     ///   before each wait;</description></item>
     ///   <item><description>on every connection the wallet's pending transfers are claimed, so
-    ///   payments that arrived while the stream was down are not left waiting, and each is reported
-    ///   as a <see cref="TransferReceivedEvent"/>;</description></item>
-    ///   <item><description>a payment that arrives while connected is claimed, then reported;</description></item>
+    ///   payments that arrived while the stream was down are not left waiting, and each one claimed
+    ///   is reported as a <see cref="TransferReceivedEvent"/>;</description></item>
+    ///   <item><description>a payment that arrives while connected is claimed, and reported once
+    ///   this wallet's part of it is claimed; one that cannot be claimed yet is reported by the
+    ///   claim pass that claims it. Transfers on another network are ignored;</description></item>
     ///   <item><description>once the operator sends heartbeats, a subscription silent for 15 s — a
     ///   connection that died without closing, as after a network change — is dropped and
     ///   resubscribed.</description></item>
@@ -43,9 +45,16 @@ public static class EventService
         return SubscribeEventsAsync(wallet, HeartbeatTimeout, ct);
     }
 
+    internal static IAsyncEnumerable<SparkEvent> SubscribeEventsAsync(
+        SparkWallet wallet,
+        TimeSpan heartbeatTimeout,
+        CancellationToken ct) =>
+        SubscribeEventsAsync(wallet, heartbeatTimeout, SparkEventStreamOptions.Default, ct);
+
     internal static async IAsyncEnumerable<SparkEvent> SubscribeEventsAsync(
         SparkWallet wallet,
         TimeSpan heartbeatTimeout,
+        SparkEventStreamOptions options,
         [EnumeratorCancellation] CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, wallet.Client.Lifetime);
@@ -54,7 +63,7 @@ public static class EventService
             SingleReader = true,
             SingleWriter = true,
         });
-        var producer = Task.Run(() => RunEventStreamAsync(wallet, channel.Writer, heartbeatTimeout, stop.Token), CancellationToken.None);
+        var producer = Task.Run(() => RunEventStreamAsync(wallet, channel.Writer, heartbeatTimeout, options, stop.Token), CancellationToken.None);
         try
         {
             while (true)
@@ -107,6 +116,7 @@ public static class EventService
         SparkWallet wallet,
         ChannelWriter<SparkEvent> writer,
         TimeSpan heartbeatTimeout,
+        SparkEventStreamOptions options,
         CancellationToken ct)
     {
         var attempt = 0;
@@ -114,7 +124,7 @@ public static class EventService
         {
             while (!ct.IsCancellationRequested)
             {
-                var (connected, reason) = await SubscribeOnceAsync(wallet, writer, heartbeatTimeout, ct).ConfigureAwait(false);
+                var (connected, reason) = await SubscribeOnceAsync(wallet, writer, heartbeatTimeout, options, ct).ConfigureAwait(false);
                 if (ct.IsCancellationRequested)
                 {
                     break;
@@ -144,6 +154,7 @@ public static class EventService
         SparkWallet wallet,
         ChannelWriter<SparkEvent> writer,
         TimeSpan heartbeatTimeout,
+        SparkEventStreamOptions options,
         CancellationToken ct)
     {
         var activity = new EventStreamActivity();
@@ -157,7 +168,8 @@ public static class EventService
                 headers,
                 cancellationToken: subscription.Token);
 
-            var reporting = ReportAsync(wallet, call.ResponseStream, writer, activity, subscription.Token);
+            var reporting = ReportAsync(
+                call.ResponseStream, writer, activity, wallet.IdentityPublicKey, wallet.Options.ProtoNetwork(), WalletClaims(wallet, options), subscription.Token);
             var silence = activity.SilenceAsync(heartbeatTimeout, subscription.Token);
 
             // The first to finish decides: the stream ended, failed or went silent.
@@ -195,15 +207,42 @@ public static class EventService
         }
     }
 
-    /// <summary>Reports one subscription's messages until it ends.</summary>
-    private static async Task ReportAsync(
-        SparkWallet wallet,
+    /// <summary>
+    /// How a subscription claims transfers and reads balances: the wallet's own paths, or a test's.
+    /// </summary>
+    /// <param name="ClaimPending">One claim pass over the pending transfers.</param>
+    /// <param name="ClaimArrived">
+    /// Claims a transfer that arrived on the stream and returns whether this wallet's part of it is
+    /// now claimed.
+    /// </param>
+    /// <param name="Network">The wallet's network, for token identifiers.</param>
+    internal sealed record ClaimOperations(
+        Func<CancellationToken, Task<PendingTransferDrain.Result>> ClaimPending,
+        Func<Transfer, CancellationToken, Task<bool>> ClaimArrived,
+        SparkNetwork Network = SparkNetwork.Mainnet);
+
+    private static ClaimOperations WalletClaims(SparkWallet wallet, SparkEventStreamOptions options) => new(
+        ct => wallet.ClaimPendingTransfersCoreAsync(ct),
+        (transfer, ct) => ClaimOnArrivalAsync(wallet, transfer, ct),
+        wallet.Options.Network);
+
+    /// <summary>
+    /// Reports one subscription's messages until it ends. A payment is reported once, after this
+    /// wallet has claimed it, as the reference SDK emits its claimed event only after a claim: a
+    /// <see cref="TransferReceivedEvent"/> is something an app can credit.
+    /// </summary>
+    internal static async Task ReportAsync(
         IAsyncStreamReader<SubscribeToEventsResponse> messages,
         ChannelWriter<SparkEvent> writer,
         EventStreamActivity activity,
+        byte[] identityPublicKey,
+        Network network,
+        ClaimOperations claims,
         CancellationToken ct)
     {
-        var claimedOnConnect = new HashSet<string>(StringComparer.Ordinal);
+        // Transfers claimed or reported on this subscription: their later stream events, if the
+        // operators send those too, are not handled again.
+        var handled = new HashSet<string>(StringComparer.Ordinal);
         while (await messages.MoveNext(ct).ConfigureAwait(false))
         {
             var message = messages.Current;
@@ -215,24 +254,30 @@ public static class EventService
                     case SubscribeToEventsResponse.EventOneofCase.Connected:
                         activity.MarkConnected();
                         writer.TryWrite(new Models.ConnectedEvent());
-                        claimedOnConnect = await ClaimPendingOnConnectAsync(wallet, writer, ct).ConfigureAwait(false);
+                        handled.UnionWith(await ClaimPendingOnConnectAsync(writer, identityPublicKey, claims, ct).ConfigureAwait(false));
                         break;
                     case SubscribeToEventsResponse.EventOneofCase.ReceiverTransfer:
                         var transfer = message.ReceiverTransfer.Transfer;
-                        if (transfer is null || claimedOnConnect.Contains(transfer.Id))
+                        // A transfer on another network is not this wallet's money: the hosted
+                        // operators serve mainnet and regtest under the same keys (reference SDK
+                        // 0.15.0 ignores it too).
+                        if (transfer is null
+                            || transfer.Network != network
+                            || !IsIncomingPayment(transfer)
+                            || handled.Contains(transfer.Id))
                         {
                             break;
                         }
 
-                        await ClaimOnArrivalAsync(wallet, transfer, ct).ConfigureAwait(false);
-                        if (MapEvent(message) is { } received)
+                        if (await claims.ClaimArrived(transfer, ct).ConfigureAwait(false))
                         {
-                            writer.TryWrite(received);
+                            handled.Add(transfer.Id);
+                            writer.TryWrite(new TransferReceivedEvent(TransferMapping.ToModel(transfer, identityPublicKey)));
                         }
 
                         break;
                     default:
-                        if (MapEvent(message) is { } mapped)
+                        if (MapEvent(message, identityPublicKey) is { } mapped)
                         {
                             writer.TryWrite(mapped);
                         }
@@ -252,41 +297,43 @@ public static class EventService
     /// down included — and reports the claimed payments. Returns the ids claimed, so that their
     /// stream events, if the operators send those too, are not handled twice.
     /// </summary>
-    private static async Task<HashSet<string>> ClaimPendingOnConnectAsync(
-        SparkWallet wallet,
+    private static async Task<IEnumerable<string>> ClaimPendingOnConnectAsync(
         ChannelWriter<SparkEvent> writer,
+        byte[] identityPublicKey,
+        ClaimOperations claims,
         CancellationToken ct)
     {
         PendingTransferDrain.Result claim;
         try
         {
-            claim = await wallet.ClaimPendingTransfersCoreAsync(ct).ConfigureAwait(false);
+            claim = await claims.ClaimPending(ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return new HashSet<string>(StringComparer.Ordinal);
+            return [];
         }
 
         foreach (var transfer in claim.Claimed)
         {
             if (IsIncomingPayment(transfer))
             {
-                writer.TryWrite(new TransferReceivedEvent(TransferMapping.ToModel(transfer)));
+                writer.TryWrite(new TransferReceivedEvent(TransferMapping.ToModel(transfer, identityPublicKey)));
             }
         }
 
-        return claim.Claimed.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        return claim.Claimed.Select(t => t.Id);
     }
 
     /// <summary>
-    /// Claims a payment that arrived on the stream before it is reported, as the reference SDK
-    /// does. Best effort: one that cannot be claimed now stays pending for the next claim pass.
+    /// Claims a payment that arrived on the stream, as the reference SDK does, and returns whether
+    /// this wallet's part of it is claimed. One that cannot be claimed now stays pending for the
+    /// next claim pass, which reports it when it claims it.
     /// </summary>
-    private static async Task ClaimOnArrivalAsync(SparkWallet wallet, Transfer transfer, CancellationToken ct)
+    private static async Task<bool> ClaimOnArrivalAsync(SparkWallet wallet, Transfer transfer, CancellationToken ct)
     {
-        if (!IsIncomingPayment(transfer) || !PendingTransferDrain.ClaimableStatuses.Contains(transfer.Status))
+        if (!PendingTransferDrain.ClaimableStatuses.Contains(transfer.Status))
         {
-            return;
+            return false;
         }
 
         try
@@ -295,29 +342,47 @@ public static class EventService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return;
+            // A claim can go through with its answer lost on the way back. The transfer has then
+            // left the pending set, so no claim pass would report it: ask the operators.
+            if (!await IsClaimedAsync(wallet, transfer.Id, ct).ConfigureAwait(false))
+            {
+                return false;
+            }
         }
 
         await wallet.RenewClaimedLeavesAsync(transfer.Leaves.Where(l => l.Leaf is not null).Select(l => l.Leaf.Id).ToList(), ct)
             .ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Whether the operators record this wallet's part of the transfer as claimed; false if they cannot say.</summary>
+    private static async Task<bool> IsClaimedAsync(SparkWallet wallet, string transferId, CancellationToken ct)
+    {
+        try
+        {
+            var current = await wallet.TryQueryTransferByIdAsync(transferId, ct).ConfigureAwait(false);
+            return current is not null
+                && current.Network == wallet.Options.ProtoNetwork()
+                && TransferLeafVerifier.IsReceiverLegComplete(current, wallet.IdentityPublicKey);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     /// <summary>
-    /// The event an operator's stream message is reported as, if any. As in the reference SDK, a
-    /// counter-transfer of the wallet's own swap and a self-transfer are not reported as received
-    /// — the operation that made them claims them — and a deposit is reported once its leaf is
-    /// available.
+    /// The event a stream message other than an incoming transfer is reported as, if any: an
+    /// outgoing transfer's status change, or a deposit once its leaf is available. Incoming
+    /// transfers are reported by <see cref="ReportAsync"/> once claimed.
     /// </summary>
-    internal static SparkEvent? MapEvent(SubscribeToEventsResponse response) =>
+    internal static SparkEvent? MapEvent(SubscribeToEventsResponse response, byte[] identityPublicKey) =>
         response.EventCase switch
         {
             SubscribeToEventsResponse.EventOneofCase.Connected => new Models.ConnectedEvent(),
-            SubscribeToEventsResponse.EventOneofCase.ReceiverTransfer
-                when response.ReceiverTransfer.Transfer is { } transfer && IsIncomingPayment(transfer)
-                => new TransferReceivedEvent(TransferMapping.ToModel(transfer)),
             SubscribeToEventsResponse.EventOneofCase.SenderTransfer
                 when response.SenderTransfer.Transfer is { } transfer
-                => new TransferSentEvent(TransferMapping.ToModel(transfer)),
+                => new TransferSentEvent(TransferMapping.ToModel(transfer, identityPublicKey)),
             SubscribeToEventsResponse.EventOneofCase.Deposit
                 when response.Deposit.Deposit is { Status: "AVAILABLE" } deposit
                 => new DepositConfirmedEvent(deposit.TreeId),
@@ -326,7 +391,8 @@ public static class EventService
 
     /// <summary>
     /// Whether a transfer to this wallet is a payment someone made to it, rather than the
-    /// counter-transfer of one of its own swaps or a transfer to itself.
+    /// counter-transfer of one of its own swaps or a transfer to itself — those are claimed by the
+    /// operation that made them, and not reported.
     /// </summary>
     internal static bool IsIncomingPayment(Transfer transfer)
     {

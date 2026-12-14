@@ -111,7 +111,8 @@ public class HardeningIntegrationTests
 
         var transfer = await pair.Sender.SendAsync(pair.Receiver.GetSparkAddress(), amount, ct);
         Assert.That(transfer.Id, Is.Not.Empty);
-        Assert.That(transfer.TotalValueSats, Is.EqualTo(amount));
+        Assert.That(transfer.ValueSentByWalletSats, Is.EqualTo(amount));
+        Assert.That(transfer.ValueReceivedByWalletSats, Is.Zero);
         Assert.That(transfer.ReceiverIdentityPublicKey, Is.EqualTo(pair.Receiver.IdentityPublicKeyHex));
         TestContext.Out.WriteLine($"[{pair.SenderLabel}] sent {amount} sats, transfer {transfer.Id}");
 
@@ -247,7 +248,7 @@ public class HardeningIntegrationTests
         var receiverBefore = (await pair.Receiver.GetBalanceAsync(ct)).SatsBalance;
         var transfer = await pair.Sender.SendAsync(pair.Receiver.GetSparkAddress(), amount, ct);
         TestContext.Out.WriteLine($"[{pair.SenderLabel}] sent {amount} sats through a swap, transfer {transfer.Id}");
-        Assert.That(transfer.TotalValueSats, Is.EqualTo(amount));
+        Assert.That(transfer.ValueSentByWalletSats, Is.EqualTo(amount));
 
         await Task.Delay(TimeSpan.FromSeconds(3), ct);
         var claim = await pair.Receiver.ClaimPendingTransfersAsync(ct);
@@ -617,7 +618,7 @@ public class HardeningIntegrationTests
             {
                 var transfer = lightning.Single(t => t.Id == send.Transfer!.Id);
                 var context = $"[{label}] {transfer.Id}: transfer {transfer.Status}, HTLC {send.Status}";
-                Assert.That(send.Transfer!.TotalValueSats, Is.EqualTo(transfer.TotalValueSats), context);
+                Assert.That(send.Transfer!.ValueSentByWalletSats, Is.EqualTo(transfer.ValueSentByWalletSats), context);
                 Assert.That(send.IsPaid && send.IsReturned, Is.False, context);
                 if (transfer.Status == nameof(TransferStatus.Completed))
                 {
@@ -712,8 +713,13 @@ public class HardeningIntegrationTests
 
     // ── Events ──
 
-    /// <summary>Collects a wallet's events in the background until the returned source is cancelled.</summary>
-    private static (List<SparkEvent> Log, CancellationTokenSource Stop, Task Reader) Record(SparkWallet wallet, CancellationToken ct)
+    /// <summary>
+    /// Collects a wallet's events in the background until the returned source is cancelled.
+    /// <paramref name="inspect"/>, when set, runs on each event as it arrives, before the event is
+    /// logged and before the next one is read.
+    /// </summary>
+    private static (List<SparkEvent> Log, CancellationTokenSource Stop, Task Reader) Record(
+        SparkWallet wallet, CancellationToken ct, Func<SparkEvent, CancellationToken, Task>? inspect = null)
     {
         var log = new List<SparkEvent>();
         var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -723,6 +729,11 @@ public class HardeningIntegrationTests
             {
                 await foreach (var sparkEvent in wallet.SubscribeEventsAsync(stop.Token))
                 {
+                    if (inspect is not null)
+                    {
+                        await inspect(sparkEvent, stop.Token);
+                    }
+
                     lock (log)
                     {
                         log.Add(sparkEvent);
@@ -735,6 +746,63 @@ public class HardeningIntegrationTests
             }
         });
         return (log, stop, reader);
+    }
+
+    /// <summary>What the operators showed for a payment when its <see cref="TransferReceivedEvent"/> reached the app.</summary>
+    /// <param name="TransferId">The payment's transfer.</param>
+    /// <param name="Status">The transfer's status then, or null if it could not be read.</param>
+    /// <param name="Leaves">The leaves the transfer carries.</param>
+    /// <param name="LeavesHeld">How many of them the wallet then held as <c>AVAILABLE</c>.</param>
+    /// <param name="Error">Why the operators could not be asked, if they could not.</param>
+    private sealed record ReportedPayment(string TransferId, TransferStatus? Status, int Leaves, int LeavesHeld, string? Error);
+
+    /// <summary>
+    /// An inspection for <see cref="Record"/> that asks the operators about each reported payment
+    /// the moment its event arrives, before the next event is read: a stream that reported a
+    /// payment before claiming it would show it unclaimed here, its leaves not yet the wallet's.
+    /// </summary>
+    private static Func<SparkEvent, CancellationToken, Task> CheckClaimedOnReport(SparkWallet wallet, List<ReportedPayment> reports) =>
+        async (sparkEvent, ct) =>
+        {
+            if (sparkEvent is not TransferReceivedEvent received)
+            {
+                return;
+            }
+
+            ReportedPayment report;
+            try
+            {
+                var transfer = await wallet.QueryTransferByIdAsync(received.Transfer.Id, ct);
+                var ids = transfer.Leaves.Select(l => l.Leaf.Id).ToHashSet(StringComparer.Ordinal);
+                var held = (await wallet.GetLeavesAsync(ct)).Count(l => ids.Contains(l.Id) && l.Status == "AVAILABLE");
+                report = new ReportedPayment(received.Transfer.Id, transfer.Status, ids.Count, held, null);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                report = new ReportedPayment(received.Transfer.Id, null, 0, 0, ex.Message);
+            }
+
+            lock (reports)
+            {
+                reports.Add(report);
+            }
+        };
+
+    /// <summary>Asserts that the stream reported <paramref name="transferId"/> once, and only after this wallet had claimed it.</summary>
+    private static void AssertReportedOnceClaimed(List<ReportedPayment> reports, string transferId)
+    {
+        List<ReportedPayment> matching;
+        lock (reports)
+        {
+            matching = reports.Where(r => r.TransferId == transferId).ToList();
+        }
+
+        Assert.That(matching, Has.Count.EqualTo(1), $"reports of {transferId}");
+        var report = matching[0];
+        Assert.That(report.Error, Is.Null, $"asking the operators about {transferId} when it was reported");
+        Assert.That(report.Status, Is.EqualTo(TransferStatus.Completed), $"{transferId}'s status when it was reported");
+        Assert.That(report.Leaves, Is.GreaterThan(0), $"{transferId}'s leaves");
+        Assert.That(report.LeavesHeld, Is.EqualTo(report.Leaves), $"{transferId}'s leaves the wallet held when it was reported");
     }
 
     private static bool Contains(List<SparkEvent> log, Func<SparkEvent, bool> predicate)
@@ -807,7 +875,8 @@ public class HardeningIntegrationTests
         RequireSpendable(pair, 15);
         var smallest = (await pair.Sender.GetSpendableLeavesAsync(ct)).MinBy(l => l.ValueSats)!;
         var sender = Record(pair.Sender, ct);
-        var receiver = Record(pair.Receiver, ct);
+        var reports = new List<ReportedPayment>();
+        var receiver = Record(pair.Receiver, ct, CheckClaimedOnReport(pair.Receiver, reports));
         await Task.Delay(TimeSpan.FromSeconds(2), ct);
 
         // A swap of the sender's own: the SSP's counter-transfer reaches the sender.
@@ -821,6 +890,7 @@ public class HardeningIntegrationTests
         await Task.WhenAll(sender.Reader, receiver.Reader);
 
         Assert.That(Contains(receiver.Log, e => e is TransferReceivedEvent received && received.Transfer.Id == transfer.Id), Is.True);
+        AssertReportedOnceClaimed(reports, transfer.Id);
         // The swap's counter-transfer is not a payment.
         Assert.That(Contains(sender.Log, e => e is TransferReceivedEvent), Is.False);
         Assert.That(Contains(sender.Log, e => e is TransferSentEvent sent && sent.Transfer.Id == transfer.Id), Is.True);
@@ -828,8 +898,14 @@ public class HardeningIntegrationTests
         await pair.Receiver.ClaimPendingTransfersAsync(ct);
     }
 
+    /// <summary>
+    /// The stream claims a payment that arrived while it was down when it connects, and one that
+    /// arrives while it is connected on arrival, and reports each only once claimed: when the
+    /// app sees the event, the operators record the transfer completed and the wallet holds its
+    /// leaves.
+    /// </summary>
     [Test, Explicit(MovesSats)]
-    public async Task The_event_stream_claims_a_payment_that_arrived_while_it_was_down_and_a_payment_as_it_arrives()
+    public async Task The_event_stream_claims_a_payment_before_reporting_it_whether_it_arrived_while_the_stream_was_down_or_up()
     {
         using var cts = Timeout(TimeSpan.FromMinutes(5));
         var ct = cts.Token;
@@ -843,7 +919,8 @@ public class HardeningIntegrationTests
         // Sent while the receiver has no stream: claimed and reported when the stream connects.
         var whileDown = await pair.Sender.SendAsync(address, 10, ct);
         await Task.Delay(TimeSpan.FromSeconds(3), ct);
-        var stream = Record(pair.Receiver, ct);
+        var reports = new List<ReportedPayment>();
+        var stream = Record(pair.Receiver, ct, CheckClaimedOnReport(pair.Receiver, reports));
         Assert.That(await EventuallyAsync(TimeSpan.FromSeconds(60), () => Contains(stream.Log, Received(whileDown.Id)), ct), Is.True);
 
         // Sent while it is connected: claimed on arrival, then reported.
@@ -853,12 +930,18 @@ public class HardeningIntegrationTests
         await stream.Reader;
         Assert.That(Contains(stream.Log, e => e is ConnectedEvent), Is.True);
 
+        // Each was reported once, after its claim.
+        AssertReportedOnceClaimed(reports, whileDown.Id);
+        AssertReportedOnceClaimed(reports, whileUp.Id);
+
         // Nobody else claimed them.
         Assert.That((await pair.Receiver.GetTransferAsync(whileDown.Id, ct))!.Status, Is.EqualTo(nameof(TransferStatus.Completed)));
         Assert.That((await pair.Receiver.GetTransferAsync(whileUp.Id, ct))!.Status, Is.EqualTo(nameof(TransferStatus.Completed)));
         var after = (await pair.Receiver.GetBalanceAsync(ct)).SatsBalance;
         Assert.That(after.Owned, Is.EqualTo(before.Owned + 21));
-        TestContext.Out.WriteLine($"[{pair.SenderLabel}] the receiver's stream claimed {whileDown.Id} on connection and {whileUp.Id} on arrival");
+        TestContext.Out.WriteLine(
+            $"[{pair.SenderLabel}] the receiver's stream claimed {whileDown.Id} on connection and {whileUp.Id} on arrival, " +
+            "and reported each with the transfer completed and its leaves held");
     }
 }
 

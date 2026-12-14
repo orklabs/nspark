@@ -10,13 +10,31 @@ will be reflected here.
 
 ## [Unreleased]
 
+### Security
+- **Payments are reported only once claimed, and only on the wallet's network.**
+  `SubscribeEventsAsync` reported a payment that arrived on the stream as
+  `TransferReceivedEvent` whether or not its claim succeeded, so an app could credit sats the
+  wallet did not hold. It now reports a payment once this wallet's part is claimed: one that
+  cannot be claimed yet is reported by the claim pass that claims it, and each payment is
+  reported once per subscription. The hosted operators serve mainnet and regtest under the same
+  keys: the stream ignores transfers on the other network, and a claim refuses one
+  (`SparkUntrustedResponseException`) before it decrypts anything.
+
 ### Added
+- `SparkTransfer.ValueReceivedByWalletSats` and `ValueSentByWalletSats`: this wallet's share,
+  from the leaves on its receiver and sender entries. `SparkTransfer.Network`: the network the
+  operators recorded the transfer on.
 - `scripts/vendor-reference.sh <version>`: vendors the protos from the reference SDK's npm
   package, which ships its complete schema as a compiled descriptor set. The GitHub mirror
   stopped receiving code at `0b3a32a` (reference 0.10.0).
 
 ### Changed
 - The protos are vendored from the reference SDK 0.17.0 (they were at `0b3a32a`, 0.10.0).
+
+### Deprecated
+- `SparkTransfer.TotalValueSats` is the whole transfer's value across all its receivers, never
+  this wallet's share, so a multi-receiver transfer over-reported what the wallet received. Use
+  `ValueReceivedByWalletSats` or `ValueSentByWalletSats`.
 
 ### Removed
 - **Breaking:** `TokenTransactionVersion` and `SparkOptions.TokenTransactionVersion`. The

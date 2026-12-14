@@ -219,8 +219,9 @@ public static class TransferService
             headers,
             cancellationToken: ct).ConfigureAwait(false);
 
-        return TransferMapping.ToModel(response.Transfer
-            ?? throw new SparkUntrustedResponseException(Operation, "start_transfer_v2 returned no transfer."));
+        return TransferMapping.ToModel(
+            response.Transfer ?? throw new SparkUntrustedResponseException(Operation, "start_transfer_v2 returned no transfer."),
+            wallet.IdentityPublicKey);
     }
 
     /// <summary>
@@ -235,7 +236,7 @@ public static class TransferService
         ArgumentNullException.ThrowIfNull(wallet);
         ArgumentException.ThrowIfNullOrWhiteSpace(transferId);
         var transfer = await wallet.TryQueryTransferByIdAsync(transferId, ct).ConfigureAwait(false);
-        return transfer is null ? null : TransferMapping.ToModel(transfer);
+        return transfer is null ? null : TransferMapping.ToModel(transfer, wallet.IdentityPublicKey);
     }
 
     /// <summary>
@@ -250,7 +251,7 @@ public static class TransferService
             ?? throw new SparkUntrustedResponseException(Operation, $"Transfer not found: {transferId}.");
     }
 
-    private static async Task<Transfer?> TryQueryTransferByIdAsync(this SparkWallet wallet, string transferId, CancellationToken ct)
+    internal static async Task<Transfer?> TryQueryTransferByIdAsync(this SparkWallet wallet, string transferId, CancellationToken ct)
     {
         var client = wallet.GetCoordinatorClient();
         var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
@@ -324,7 +325,7 @@ public static class TransferService
         var response = await coordinatorClient.query_all_transfersAsync(
             filter, headers, cancellationToken: ct).ConfigureAwait(false);
 
-        var transfers = response.Transfers.Select(TransferMapping.ToModel).ToList();
+        var transfers = response.Transfers.Select(t => TransferMapping.ToModel(t, wallet.IdentityPublicKey)).ToList();
         return new TransferPage(transfers, response.Offset);
     }
 

@@ -248,3 +248,32 @@ public class ClaimDrainTests
         claims.Should().Be(3);
     }
 }
+
+/// <summary>
+/// A claim refuses a transfer the operators recorded on another network, as reference SDK 0.15.0
+/// does: the hosted operators serve mainnet and regtest under the same keys.
+/// </summary>
+[TestFixture]
+public class ClaimNetworkTests
+{
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task A_transfer_on_another_network_is_refused_before_anything_is_signed(CancellationToken ct)
+    {
+        var state = NSpark.UnitTests.TestSupport.FakeOperatorState.Accepting();
+        state.AddPending(new Transfer
+        {
+            Id = "0199a8f0-0000-7000-8000-0000000000aa",
+            Type = TransferType.Transfer,
+            Status = TransferStatus.SenderKeyTweaked,
+            Network = Network.Mainnet,
+        });
+
+        var claim = await NSpark.UnitTests.TestSupport.FakeOperator.RunAsync(state, wallet => wallet.ClaimPendingTransfersAsync(ct));
+
+        claim.ClaimedTransfers.Should().BeEmpty();
+        claim.Failures.Should().ContainSingle().Which.Error.Should().BeOfType<NSpark.Exceptions.SparkUntrustedResponseException>()
+            .Which.Message.Should().Contain("network Mainnet");
+        state.Methods.Should().NotContain("get_signing_operator_list");
+    }
+}

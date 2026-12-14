@@ -17,22 +17,62 @@ internal static class TransferMapping
     /// </summary>
     internal static long ReportedSats(ulong value) => (long)Math.Min(value, (ulong)MaxSupplySats);
 
-    // The legacy single-party fields are deprecated upstream but still set.
-#pragma warning disable CS0612
-    /// <summary>The transfer as an operator reported it.</summary>
-    internal static SparkTransfer ToModel(Transfer transfer) => new(
-        Id: transfer.Id,
-        SenderIdentityPublicKey: Convert.ToHexString(transfer.SenderIdentityPublicKey.Span).ToLowerInvariant(),
-        ReceiverIdentityPublicKey: Convert.ToHexString(transfer.ReceiverIdentityPublicKey.Span).ToLowerInvariant(),
-        TotalValueSats: ReportedSats(transfer.TotalValue),
-        Status: transfer.Status.ToString(),
-        CreatedAt: transfer.CreatedTime?.ToDateTimeOffset() ?? DateTimeOffset.UnixEpoch,
-        Type: transfer.Type.ToString())
+    /// <summary>The transfer as an operator reported it, seen from the wallet with <paramref name="identityPublicKey"/>.</summary>
+    internal static SparkTransfer ToModel(Transfer transfer, byte[] identityPublicKey)
     {
-        SparkInvoice = string.IsNullOrEmpty(transfer.SparkInvoice) ? null : transfer.SparkInvoice,
-        ExpiresAt = transfer.ExpiryTime is { Seconds: > 0 } expiry ? expiry.ToDateTimeOffset() : null,
-    };
+        // The legacy single-party fields are deprecated upstream (a multi-receiver transfer names
+        // one receiver and its whole value there) but still set, and the reference SDK still
+        // reports them.
+#pragma warning disable CS0612
+        var sender = transfer.SenderIdentityPublicKey;
+        var receiver = transfer.ReceiverIdentityPublicKey;
+        var totalValue = transfer.TotalValue;
 #pragma warning restore CS0612
+        return new SparkTransfer(
+            Id: transfer.Id,
+            SenderIdentityPublicKey: Convert.ToHexString(sender.Span).ToLowerInvariant(),
+            ReceiverIdentityPublicKey: Convert.ToHexString(receiver.Span).ToLowerInvariant(),
+            TotalValueSats: ReportedSats(totalValue),
+            Status: transfer.Status.ToString(),
+            CreatedAt: transfer.CreatedTime?.ToDateTimeOffset() ?? DateTimeOffset.UnixEpoch,
+            Type: transfer.Type.ToString())
+        {
+            SparkInvoice = string.IsNullOrEmpty(transfer.SparkInvoice) ? null : transfer.SparkInvoice,
+            ExpiresAt = transfer.ExpiryTime is { Seconds: > 0 } expiry ? expiry.ToDateTimeOffset() : null,
+            ValueReceivedByWalletSats = ReportedSats(ValueAttributedTo(transfer, identityPublicKey, receiver: true)),
+            ValueSentByWalletSats = ReportedSats(ValueAttributedTo(transfer, identityPublicKey, receiver: false)),
+            Network = transfer.Network switch
+            {
+                Network.Mainnet => SparkNetwork.Mainnet,
+                Network.Regtest => SparkNetwork.Regtest,
+                _ => null,
+            },
+        };
+    }
+
+    /// <summary>
+    /// The sum of the leaves a transfer assigns to the wallet with
+    /// <paramref name="identityPublicKey"/> as a receiver or as a sender (the reference SDK's
+    /// <c>leavesAttributedTo</c>): every leaf names its receiver and sender entry, and the wallet
+    /// may hold more than one entry. An entry without an id matches nothing, since a leaf's unset
+    /// id would otherwise match it.
+    /// </summary>
+    internal static ulong ValueAttributedTo(Transfer transfer, byte[] identityPublicKey, bool receiver)
+    {
+        var entries = receiver
+            ? transfer.Receivers.Where(r => r.IdentityPublicKey.Span.SequenceEqual(identityPublicKey)).Select(r => r.Id)
+            : transfer.Senders.Where(s => s.IdentityPublicKey.Span.SequenceEqual(identityPublicKey)).Select(s => s.Id);
+        var own = entries.Where(id => id.Length > 0).ToHashSet(StringComparer.Ordinal);
+        var sum = 0UL;
+        foreach (var leaf in transfer.Leaves)
+        {
+            if (leaf.Leaf is not null && own.Contains(receiver ? leaf.TransferReceiverId : leaf.TransferSenderId))
+            {
+                sum = sum > ulong.MaxValue - leaf.Leaf.Value ? ulong.MaxValue : sum + leaf.Leaf.Value;
+            }
+        }
+        return sum;
+    }
 }
 
 /// <summary>Network spellings derived from <see cref="SparkOptions"/>.</summary>

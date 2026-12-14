@@ -9,53 +9,159 @@ namespace NSpark.UnitTests.Services;
 
 /// <summary>
 /// How operator stream messages become <see cref="SparkEvent"/>s, following the reference SDK's
-/// <c>handleStreamEvent</c>.
+/// <c>handleStreamEvent</c>: a payment is reported once this wallet has claimed it.
 /// </summary>
 [TestFixture]
 public class EventStreamTests
 {
+    private const string TransferId = "0199a8f0-0000-7000-8000-000000000001";
     private static readonly byte[] s_wallet = [0x02, .. Enumerable.Repeat((byte)0x11, 32)];
     private static readonly byte[] s_other = [0x03, .. Enumerable.Repeat((byte)0x22, 32)];
 
-    private static SubscribeToEventsResponse TransferMessage(bool receiver, TransferType type, byte[]? from = null, byte[]? to = null)
+#pragma warning disable CS0612 // the legacy single-party fields, which the operators still set
+    private static Transfer Transfer(
+        TransferType type = TransferType.Transfer,
+        byte[]? from = null,
+        byte[]? to = null,
+        Network network = Network.Regtest,
+        string id = TransferId) => new()
     {
-        var transferEvent = new TransferEvent
-        {
-            Transfer = new Transfer
-            {
-                Id = "0199a8f0-0000-7000-8000-000000000001",
-                Type = type,
-                Status = TransferStatus.SenderKeyTweaked,
-                SenderIdentityPublicKey = ByteString.CopyFrom(from ?? s_other),
-                ReceiverIdentityPublicKey = ByteString.CopyFrom(to ?? s_wallet),
-                TotalValue = 10,
-            },
-        };
-        return receiver
-            ? new SubscribeToEventsResponse { ReceiverTransfer = transferEvent }
-            : new SubscribeToEventsResponse { SenderTransfer = transferEvent };
-    }
+        Id = id,
+        Type = type,
+        Status = TransferStatus.SenderKeyTweaked,
+        Network = network,
+        SenderIdentityPublicKey = ByteString.CopyFrom(from ?? s_other),
+        ReceiverIdentityPublicKey = ByteString.CopyFrom(to ?? s_wallet),
+        TotalValue = 10,
+        Senders = { new TransferSender { Id = "sid", IdentityPublicKey = ByteString.CopyFrom(from ?? s_other) } },
+        Receivers = { new TransferReceiver { Id = "rid", IdentityPublicKey = ByteString.CopyFrom(to ?? s_wallet), AmountSats = 10 } },
+        Leaves = { new TransferLeaf { Leaf = new TreeNode { Id = "leaf", Value = 10 }, TransferSenderId = "sid", TransferReceiverId = "rid" } },
+    };
+#pragma warning restore CS0612
+
+    private static SubscribeToEventsResponse Received(Transfer transfer) =>
+        new() { ReceiverTransfer = new TransferEvent { Transfer = transfer } };
+
+    private static SubscribeToEventsResponse Connected() => new() { Connected = new NSpark.Proto.ConnectedEvent() };
 
     private static SubscribeToEventsResponse DepositMessage(string status) => new()
     {
         Deposit = new DepositEvent { Deposit = new TreeNode { TreeId = "tree", Status = status } },
     };
 
-    [Test]
-    public void A_payment_to_the_wallet_is_reported_but_not_its_own_swaps_counter_transfers_or_self_transfers()
+    /// <summary>A subscription that delivers <paramref name="messages"/> and ends.</summary>
+    private sealed class ScriptedStream(IEnumerable<SubscribeToEventsResponse> messages) : Grpc.Core.IAsyncStreamReader<SubscribeToEventsResponse>
     {
-        foreach (var type in new[] { TransferType.Transfer, TransferType.PreimageSwap, TransferType.UtxoSwap })
+        private readonly IEnumerator<SubscribeToEventsResponse> _messages = messages.GetEnumerator();
+
+        public SubscribeToEventsResponse Current => _messages.Current;
+
+        public Task<bool> MoveNext(CancellationToken cancellationToken) => Task.FromResult(_messages.MoveNext());
+    }
+
+    /// <summary>
+    /// What one subscription reports for <paramref name="messages"/> when the connect pass claims
+    /// <paramref name="claimedOnConnect"/> and a claim on arrival does what <paramref name="claim"/>
+    /// says; also returns the transfers a claim was attempted for.
+    /// </summary>
+    private static async Task<(List<SparkEvent> Events, List<string> ClaimAttempts)> ReportAsync(
+        IEnumerable<SubscribeToEventsResponse> messages,
+        Func<Transfer, bool>? claim = null,
+        params Transfer[] claimedOnConnect)
+    {
+        var channel = System.Threading.Channels.Channel.CreateUnbounded<SparkEvent>();
+        var attempts = new List<string>();
+        var claims = new EventService.ClaimOperations(
+            _ => Task.FromResult(new PendingTransferDrain.Result(claimedOnConnect, [])),
+            (transfer, _) =>
+            {
+                attempts.Add(transfer.Id);
+                return Task.FromResult(claim?.Invoke(transfer) ?? true);
+            });
+
+        await EventService.ReportAsync(
+            new ScriptedStream(messages), channel.Writer, new EventStreamActivity(), s_wallet, Network.Regtest, claims, CancellationToken.None);
+        channel.Writer.Complete();
+        var events = new List<SparkEvent>();
+        await foreach (var sparkEvent in channel.Reader.ReadAllAsync())
         {
-            EventService.MapEvent(TransferMessage(receiver: true, type)).Should().BeOfType<TransferReceivedEvent>()
-                .Which.Transfer.TotalValueSats.Should().Be(10, "a {0} is a payment", type);
+            events.Add(sparkEvent);
         }
 
-        foreach (var type in new[] { TransferType.CounterSwap, TransferType.CounterSwapV3 })
-        {
-            EventService.MapEvent(TransferMessage(receiver: true, type)).Should().BeNull();
-        }
+        return (events, attempts);
+    }
 
-        EventService.MapEvent(TransferMessage(receiver: true, TransferType.Transfer, from: s_wallet, to: s_wallet)).Should().BeNull();
+    [Test]
+    public async Task A_payment_is_reported_once_claimed_with_what_this_wallet_received()
+    {
+        var (events, attempts) = await ReportAsync([Received(Transfer())]);
+
+        attempts.Should().Equal(TransferId);
+        var received = events.Should().ContainSingle().Which.Should().BeOfType<TransferReceivedEvent>().Subject.Transfer;
+        received.Id.Should().Be(TransferId);
+        received.ValueReceivedByWalletSats.Should().Be(10);
+        received.ValueSentByWalletSats.Should().Be(0);
+        received.Network.Should().Be(SparkNetwork.Regtest);
+    }
+
+    [Test]
+    public async Task A_payment_whose_claim_fails_is_not_reported()
+    {
+        var (events, attempts) = await ReportAsync([Received(Transfer())], claim: _ => false);
+
+        attempts.Should().Equal(TransferId);
+        events.Should().BeEmpty("the next claim pass reports it once it claims it");
+    }
+
+    [Test]
+    public async Task A_transfer_on_another_network_is_neither_claimed_nor_reported()
+    {
+        var (events, attempts) = await ReportAsync([Received(Transfer(network: Network.Mainnet)), Received(Transfer(network: Network.Unspecified))]);
+
+        attempts.Should().BeEmpty();
+        events.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task Counter_transfers_of_the_wallets_own_swaps_and_self_transfers_are_not_claimed_or_reported()
+    {
+        var (events, attempts) = await ReportAsync(
+        [
+            Received(Transfer(TransferType.CounterSwap)),
+            Received(Transfer(TransferType.CounterSwapV3)),
+            Received(Transfer(from: s_wallet, to: s_wallet)),
+        ]);
+
+        attempts.Should().BeEmpty();
+        events.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task A_payment_is_reported_once_however_often_the_stream_repeats_it()
+    {
+        var (events, attempts) = await ReportAsync([Received(Transfer()), Received(Transfer())]);
+
+        attempts.Should().ContainSingle();
+        events.Should().ContainSingle().Which.Should().BeOfType<TransferReceivedEvent>();
+    }
+
+    [Test]
+    public async Task A_payment_the_connect_pass_claimed_and_reported_is_not_handled_again_when_its_event_arrives()
+    {
+        var (events, attempts) = await ReportAsync([Connected(), Received(Transfer())], claim: null, Transfer());
+
+        attempts.Should().BeEmpty();
+        events.Select(e => e.GetType()).Should().Equal(typeof(ConnectedEvent), typeof(TransferReceivedEvent));
+    }
+
+    [Test]
+    public async Task A_payment_is_claimed_again_when_its_first_claim_failed()
+    {
+        var calls = 0;
+        var (events, attempts) = await ReportAsync([Received(Transfer()), Received(Transfer())], claim: _ => ++calls > 1);
+
+        attempts.Should().HaveCount(2);
+        events.Should().ContainSingle().Which.Should().BeOfType<TransferReceivedEvent>();
     }
 
     [Test]
@@ -63,21 +169,23 @@ public class EventStreamTests
     {
         foreach (var type in new[] { TransferType.Transfer, TransferType.PrimarySwapV3 })
         {
-            EventService.MapEvent(TransferMessage(receiver: false, type, from: s_wallet, to: s_other))
-                .Should().BeOfType<TransferSentEvent>()
-                .Which.Transfer.Status.Should().Be(nameof(TransferStatus.SenderKeyTweaked));
+            var sent = EventService.MapEvent(new SubscribeToEventsResponse { SenderTransfer = new TransferEvent { Transfer = Transfer(type, from: s_wallet, to: s_other) } }, s_wallet)
+                .Should().BeOfType<TransferSentEvent>().Subject.Transfer;
+            sent.Status.Should().Be(nameof(TransferStatus.SenderKeyTweaked));
+            sent.ValueSentByWalletSats.Should().Be(10);
+            sent.ValueReceivedByWalletSats.Should().Be(0);
         }
     }
 
     [Test]
     public void A_deposit_is_reported_once_its_leaf_is_available_and_connection_events_pass_through()
     {
-        EventService.MapEvent(DepositMessage("AVAILABLE")).Should().BeOfType<DepositConfirmedEvent>()
+        EventService.MapEvent(DepositMessage("AVAILABLE"), s_wallet).Should().BeOfType<DepositConfirmedEvent>()
             .Which.TreeId.Should().Be("tree");
-        EventService.MapEvent(DepositMessage("CREATING")).Should().BeNull();
-        EventService.MapEvent(new SubscribeToEventsResponse { Connected = new NSpark.Proto.ConnectedEvent() })
-            .Should().BeOfType<ConnectedEvent>();
-        EventService.MapEvent(new SubscribeToEventsResponse()).Should().BeNull();
+        EventService.MapEvent(DepositMessage("CREATING"), s_wallet).Should().BeNull();
+        EventService.MapEvent(Connected(), s_wallet).Should().BeOfType<ConnectedEvent>();
+        EventService.MapEvent(new SubscribeToEventsResponse(), s_wallet).Should().BeNull();
+        EventService.MapEvent(Received(Transfer()), s_wallet).Should().BeNull("a payment is reported once claimed");
     }
 }
 

@@ -39,7 +39,7 @@ Console.WriteLine(invoice.ExpiresAt);        // DateTimeOffset
 var claimed = await wallet.ClaimPendingTransfersAsync();
 foreach (var transfer in claimed)
 {
-    Console.WriteLine($"Claimed {transfer.TotalValueSats} sats from transfer {transfer.Id}");
+    Console.WriteLine($"Claimed {transfer.ValueReceivedByWalletSats} sats from transfer {transfer.Id}");
 }
 
 // 4. Now the balance reflects the receive.
@@ -104,7 +104,7 @@ while (!ct.IsCancellationRequested)
         // Persist t.Id, credit user's account in your own ledger, etc.
         logger.LogInformation(
             "Claimed transfer {Id}: {Sats} sats from {Sender}",
-            t.Id, t.TotalValueSats, t.SenderIdentityPublicKey);
+            t.Id, t.ValueReceivedByWalletSats, t.SenderIdentityPublicKey);
     }
     foreach (var failure in claim.Failures)
     {
@@ -143,7 +143,7 @@ await foreach (var evt in wallet.SubscribeEventsAsync(ct))
         case TransferReceivedEvent received:
             // Already claimed: the sats are in the wallet.
             logger.LogInformation("Received transfer {Id}: {Sats} sats",
-                received.Transfer.Id, received.Transfer.TotalValueSats);
+                received.Transfer.Id, received.Transfer.ValueReceivedByWalletSats);
             break;
 
         case TransferSentEvent sent:

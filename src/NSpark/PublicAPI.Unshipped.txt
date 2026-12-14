@@ -1168,3 +1168,9 @@ virtual NSpark.Exceptions.SparkException.IsRetryable.get -> bool
 virtual NSpark.Models.SparkEvent.EqualityContract.get -> System.Type!
 virtual NSpark.Models.SparkEvent.Equals(NSpark.Models.SparkEvent? other) -> bool
 virtual NSpark.Models.SparkEvent.PrintMembers(System.Text.StringBuilder! builder) -> bool
+NSpark.Models.SparkTransfer.Network.get -> NSpark.SparkNetwork?
+NSpark.Models.SparkTransfer.Network.init -> void
+NSpark.Models.SparkTransfer.ValueReceivedByWalletSats.get -> long
+NSpark.Models.SparkTransfer.ValueReceivedByWalletSats.init -> void
+NSpark.Models.SparkTransfer.ValueSentByWalletSats.get -> long
+NSpark.Models.SparkTransfer.ValueSentByWalletSats.init -> void

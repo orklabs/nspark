@@ -163,7 +163,7 @@ internal static class TransferLeafVerifier
         var wholeComplete = transfer.Status == TransferStatus.Completed;
         if (transfer.Receivers.Count <= 1)
         {
-            return wholeComplete;
+            return wholeComplete && IsAddressedTo(transfer, receiverIdentityPublicKey);
         }
 
         var own = transfer.Receivers.FirstOrDefault(r => r.IdentityPublicKey.Span.SequenceEqual(receiverIdentityPublicKey));

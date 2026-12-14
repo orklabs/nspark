@@ -656,7 +656,7 @@ public class TransferTests
 
         TestContext.Out.WriteLine($"Transfers: {page.Transfers.Count}, Offset: {page.Offset}");
         foreach (var t in page.Transfers.Take(5))
-            TestContext.Out.WriteLine($"  {t.Id}: {t.TotalValueSats} sats — {t.Status} — {t.Type}");
+            TestContext.Out.WriteLine($"  {t.Id}: {t.ValueReceivedByWalletSats} in / {t.ValueSentByWalletSats} out sats — {t.Status} — {t.Type}");
 
         Assert.That(page.Transfers, Is.Not.Null);
     }
@@ -680,7 +680,7 @@ public class TransferTests
 
         Assert.That(transfer, Is.Not.Null);
         Assert.That(transfer!.Id, Is.EqualTo(transferId));
-        TestContext.Out.WriteLine($"Transfer {transfer.Id}: {transfer.TotalValueSats} sats — {transfer.Status}");
+        TestContext.Out.WriteLine($"Transfer {transfer.Id}: {transfer.ValueSentByWalletSats} sats — {transfer.Status}");
     }
 
     [Test, Explicit("Requires funded Wallet A (>= 100 sats)")]
@@ -773,7 +773,7 @@ public class TransferTests
 
         var cPubKey = Convert.FromHexString(walletC.IdentityPublicKeyHex);
         var transfer = await _walletA.SendAsync(cPubKey, 100, null, cts.Token);
-        TestContext.Out.WriteLine($"Transfer: {transfer.Id} — {transfer.TotalValueSats} sats");
+        TestContext.Out.WriteLine($"Transfer: {transfer.Id} — {transfer.ValueSentByWalletSats} sats");
 
         for (int i = 0; i < 24; i++)
         {
@@ -781,7 +781,7 @@ public class TransferTests
             var claimed = await walletC.ClaimPendingTransfersAsync(cts.Token);
             if (claimed.Count > 0)
             {
-                TestContext.Out.WriteLine($"C claimed: {claimed[0].TotalValueSats} sats");
+                TestContext.Out.WriteLine($"C claimed: {claimed[0].ValueReceivedByWalletSats} sats");
                 break;
             }
         }

@@ -419,7 +419,7 @@ public static class LightningService
             Status: htlc.Status.ToString(),
             Preimage: preimage,
             CreatedAt: htlc.CreatedTime?.ToDateTimeOffset() ?? DateTimeOffset.UnixEpoch,
-            Transfer: htlc.Transfer is null ? null : TransferMapping.ToModel(htlc.Transfer));
+            Transfer: htlc.Transfer is null ? null : TransferMapping.ToModel(htlc.Transfer, identityPublicKey));
     }
 
     /// <summary>

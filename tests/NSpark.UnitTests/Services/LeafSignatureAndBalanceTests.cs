@@ -210,7 +210,9 @@ public class BalanceSummaryTests
         TransferMapping.ReportedSats((ulong)maxSupply).Should().Be(maxSupply);
         TransferMapping.ReportedSats((ulong)long.MaxValue + 1).Should().Be(maxSupply);
         TransferMapping.ReportedSats(ulong.MaxValue).Should().Be(maxSupply);
-        TransferMapping.ToModel(new Transfer { Id = "hostile", TotalValue = ulong.MaxValue }).TotalValueSats.Should().Be(maxSupply);
+        #pragma warning disable CS0612, CS0618 // the obsolete whole-transfer value is still capped
+        TransferMapping.ToModel(new Transfer { Id = "hostile", TotalValue = ulong.MaxValue }, []).TotalValueSats.Should().Be(maxSupply);
+#pragma warning restore CS0612, CS0618
 
         // Two such leaves still add up without overflowing.
         var summary = BalanceService.SummarizeNodes(new Dictionary<string, TreeNode>

@@ -38,3 +38,10 @@ public sealed record ConnectedEvent : SparkEvent;
 /// <param name="RetryIn">How long the stream waits before subscribing again.</param>
 /// <param name="Reason">Why the previous subscription ended.</param>
 public sealed record ReconnectingEvent(int Attempt, TimeSpan RetryIn, string Reason) : SparkEvent;
+
+/// <summary>What an event stream reports besides its events.</summary>
+internal sealed record SparkEventStreamOptions
+{
+    /// <summary>The events alone, as <see cref="Services.EventService.SubscribeEventsAsync(SparkWallet, CancellationToken)"/> reports them.</summary>
+    public static SparkEventStreamOptions Default { get; } = new();
+}

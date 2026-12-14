@@ -37,7 +37,7 @@ public static class ClaimService
         ArgumentNullException.ThrowIfNull(wallet);
         var result = await wallet.ClaimPendingTransfersCoreAsync(ct).ConfigureAwait(false);
         return new PendingTransferClaim(
-            result.Claimed.Select(TransferMapping.ToModel).ToList(),
+            result.Claimed.Select(t => TransferMapping.ToModel(t, wallet.IdentityPublicKey)).ToList(),
             result.Failures);
     }
 
@@ -164,6 +164,14 @@ public static class ClaimService
     /// </summary>
     private static async Task ClaimTransferNowAsync(SparkWallet wallet, Transfer pending, CancellationToken ct)
     {
+        // The hosted operators serve mainnet and regtest under the same keys, so a transfer on the
+        // other network can reach this wallet's identity; its leaves are not this wallet's money.
+        if (pending.Network != wallet.Options.ProtoNetwork())
+        {
+            throw new Exceptions.SparkUntrustedResponseException(
+                Operation, $"Transfer {pending.Id} is on network {pending.Network}, not this wallet's {wallet.Options.Network}.");
+        }
+
         var transfer = TransferLeafVerifier.Scoped(pending, wallet.IdentityPublicKey);
         TransferLeafVerifier.Verify(transfer, wallet.IdentityPublicKey);
 

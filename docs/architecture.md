@@ -249,8 +249,13 @@ Long-running services that receive payments typically subscribe to
 `SubscribeEventsAsync`: the stream claims every pending transfer when it
 connects (payments that arrived while it was down included) and each payment
 as it arrives, then reports it as a `TransferReceivedEvent` — the event means
-the sats are already claimed. It reconnects by itself (1 s doubling to 15 s,
-with a `ReconnectingEvent` before each wait) and drops a subscription whose
+the sats are already claimed, as in the reference SDK. A payment that cannot
+be claimed yet is not reported until a later claim pass claims it, each
+payment is reported once per subscription, and transfers on another network
+(the hosted operators serve mainnet and regtest under the same keys) are
+ignored. The event's `ValueReceivedByWalletSats` is this wallet's share of the
+transfer. The stream reconnects by itself (1 s doubling to 15 s, with a
+`ReconnectingEvent` before each wait) and drops a subscription whose
 heartbeats stop for 15 s. Polling `ClaimPendingTransfersAsync` on an interval
 works too.
 
