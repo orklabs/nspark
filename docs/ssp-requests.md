@@ -1,5 +1,16 @@
 # SSP requests: webhooks and lookups
 
+Lightning sends and receives, cooperative exits, leaf swaps and static deposit claims all go
+through the Spark Service Provider (SSP). The SSP keeps a record of each such request. This
+page covers two ways to follow those records:
+
+- the SSP calls you when a request finishes (webhooks);
+- you ask the SSP (lookups).
+
+They follow the reference SDK's `registerSparkWalletWebhook`, `listSparkWalletWebhooks`,
+`deleteSparkWalletWebhook`, `getUserRequests`, `getTransferFromSsp`, `getCoopExitRequest` and
+`getSwapFeeEstimate`.
+
 All the calls here are extension methods in `NSpark.Services`.
 
 ## Webhooks

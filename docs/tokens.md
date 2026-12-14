@@ -1,5 +1,12 @@
 # Tokens: history, batches, allowances, freezing
 
+This page covers the token features beyond the basics. The basics are creating a token
+(`CreateTokenAsync`), minting and burning (`MintTokensAsync`, `BurnTokensAsync`), sending
+(`TransferTokensAsync`) and balances (`GetTokenBalancesAsync`). The features here follow the
+reference SDK's `queryTokenTransactionsWithFilters`, `queryTokenTransactionsByTxHashes`,
+`batchTransferTokens`, `optimizeTokenOutputs`, `getTokenL1Address` and the token allowance
+calls, and the issuer SDK's `freezeTokens` and `unfreezeTokens`.
+
 Every token transaction is V3: one `broadcast_transaction` call, checked against the partial
 transaction the wallet signed (see [`configuration.md`](configuration.md)). Token amounts are
 `UInt128` base units.

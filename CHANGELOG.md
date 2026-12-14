@@ -10,6 +10,23 @@ will be reflected here.
 
 ## [Unreleased]
 
+Catches NSpark up with the reference TypeScript SDK 0.17.0 (npm `@buildonspark/spark-sdk`,
+2026-12-03). It fixes correctness and money-safety gaps (items W1–W7 of
+[`docs/reference-sync-plan.md`](docs/reference-sync-plan.md)), and ports the reference SDK's
+wallet features that NSpark lacked (Phase 3 of that plan). Two features wait on the hosted
+services, which do not offer them yet:
+
+- **Lightning send and receive quotes.** The SSP answers "not implemented".
+- **Delegation** (`wallet.delegation`). Every mainnet operator answers "delegation is not
+  enabled".
+
+One ported feature is refused on mainnet: since September 2026 the operators accept HTLCs only
+to and from the SSP. `CreateHtlcAsync` to another wallet fails with their `PermissionDenied`, as
+the reference SDK's `createHTLC` does.
+
+The protos now come from 0.17.0. Several changes break callers; each entry says how to
+migrate.
+
 ### Security
 - **A Spark send whose outcome is unclear is no longer reported as failed, or sent twice.**
   `start_transfer_v2`, the call that hands a send's leaves over, was retried by the transport on

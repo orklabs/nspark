@@ -1,5 +1,10 @@
 # Read-only access: privacy, viewer keys, the read-only client
 
+A wallet can be read without its seed. This page covers who can read what, how to grant one
+other key read access to a private wallet, and `SparkReadonlyClient`, which does the reading.
+It follows the reference SDK's `setPrivacyEnabled`, `setViewerIdentityPublicKey`,
+`clearViewerIdentityPublicKey` and `SparkReadonlyClient`.
+
 ## Who can read a wallet
 
 The signing operators answer reads about a wallet by its Spark address:

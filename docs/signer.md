@@ -273,6 +273,20 @@ The default impl puts the raw 32-byte private scalar inside the handle
 Currently the wallet uses only the public key (the private half is
 reserved for the future swap-completion path).
 
+### Optional members — `SignTaprootKeySpendAsync`, `SignSchnorrWithIdentityKeyAsync`, `ComputeHtlcPreimageAsync`
+
+These three have default implementations that throw `NotSupportedException`, so a signer
+written before them still compiles. Only the features listed below need them. `SparkSigner`
+implements all three.
+
+| Member | What it signs or derives | Needed by |
+|---|---|---|
+| `SignTaprootKeySpendAsync(key, sighash)` | A BIP-340 signature over a BIP-341 sighash (`SIGHASH_DEFAULT`), for a key-path spend of the identity or deposit key's BIP-86 output (P2TR, no script tree). Returns 64 bytes. | `SignTransactionAsync`, which is how you sweep a unilateral exit's refund output to your own address |
+| `SignSchnorrWithIdentityKeyAsync(messageHash)` | A BIP-340 signature with the untweaked identity key over a 32-byte hash (the reference SDK's `signSchnorrWithIdentityKey`). Returns 64 bytes. | Signed Spark invoices; the on-chain HTLC spends, which are script-path spends |
+| `ComputeHtlcPreimageAsync(transferId)` | The 32-byte HMAC-SHA256 of the transfer id (32 lowercase hex digits, no hyphens, as UTF-8), keyed with the private key at `m/8797555'/account'/4'`, as the reference SDK's `getHTLCPreimage` derives it. | `CreateHtlcAsync` without an explicit preimage, and `GetHtlcPreimageAsync` |
+
+A signer that keeps keys elsewhere can implement only the ones its application uses.
+
 ## Using the wallet's keys directly
 
 The wallet exposes the signer's identity and deposit keys for a few direct uses, in

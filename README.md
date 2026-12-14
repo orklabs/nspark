@@ -120,6 +120,10 @@ SHA-256 hashes for every shipped binary are published in each [GitHub release](h
 | NIP-57 zaps (description hash) | [docs/lightning/description-hash.md](docs/lightning/description-hash.md) |
 | Custom signers / HSM, message and transaction signing | [docs/signer.md](docs/signer.md) |
 | Deposits & withdrawals | [docs/deposits.md](docs/deposits.md), [docs/withdrawals.md](docs/withdrawals.md) |
+| Spark invoices, multi-receiver transfers, HTLCs | [docs/spark-payments.md](docs/spark-payments.md) |
+| Tokens: history, batches, allowances, freezing | [docs/tokens.md](docs/tokens.md) |
+| Privacy, viewer keys, the read-only client | [docs/read-only-access.md](docs/read-only-access.md) |
+| SSP webhooks and request lookups | [docs/ssp-requests.md](docs/ssp-requests.md) |
 | Recovery snapshots & leaf maintenance | [docs/recovery.md](docs/recovery.md) |
 | Configuration reference | [docs/configuration.md](docs/configuration.md) |
 | Logging events | [docs/logging.md](docs/logging.md) |
@@ -153,6 +157,14 @@ NSpark targets a **1.0.0** release on NuGet. Until then, versions are published 
 | FROST signing via Rust UniFFI | ✅ |
 | OpenTelemetry tracing + metrics | ✅ |
 | Send outcomes resolved on every operator (retry a send under its transfer id) | ✅ |
+| Spark invoices, multi-receiver transfers, HTLCs and HODL invoices | ✅ |
+| HTLCs between two wallets on mainnet | ⏳ the operators accept HTLCs only to and from the SSP since September 2026 |
+| Token history, batch transfers, allowances, freeze/unfreeze | ✅ |
+| Instant, multi-UTXO and pre-broadcast deposits; silent-payment withdrawals | ✅ |
+| Read-only client, viewer keys, webhooks, SSP request lookups | ✅ |
+| Refresh-token sessions, decomposition attestations (opt-in) | ✅ |
+| Lightning send/receive quotes | ⏳ waiting on the SSP, which has not implemented them |
+| Delegation (`wallet.delegation`) | ⏳ waiting on the operators, which have not enabled it |
 | Multi-target net8/9/10 | ✅ |
 | BOLT12 offers | ❌ not yet — open a discussion if you need it |
 | Native AOT | 🚧 v1.1 |

@@ -1,5 +1,15 @@
 # Spark payments: invoices, several receivers, hash locks
 
+`SendAsync` pays one Spark address. This page covers the other ways to pay on Spark:
+
+- invoices that a payee creates;
+- one transfer to several payees;
+- transfers locked to a payment hash.
+
+They follow the reference SDK's `createSatsInvoice`, `createTokensInvoice`,
+`fulfillSparkInvoice`, `querySparkInvoices`, `transferV2`, `createHTLC`, `claimHTLC` and
+`queryHTLC`.
+
 All the calls here are extension methods in `NSpark.Services`.
 
 ## Spark invoices
@@ -147,6 +157,12 @@ point).
 Both return a signed transaction that pays the spender, less a fee for 194 vbytes. Both check
 that the keys and hash make the output. The signature is a script-path Schnorr signature by
 the identity key, `ISparkSigner.SignSchnorrWithIdentityKeyAsync`.
+
+These spends accept both forms of the hash-lock script: the legacy one and the one with the
+32-byte size guard. NSpark's own HTLCs, and its Lightning sends, still use the legacy form,
+which the operators accept. The reference SDK 0.17 builds the guarded form, and the native
+library that would build it is not public (see
+[`reference-sync-plan.md`](reference-sync-plan.md)).
 
 ## See also
 
