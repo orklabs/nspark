@@ -108,6 +108,10 @@ public sealed class SparkSigner : ISparkSigner
     }
 
     /// <inheritdoc/>
+    public Task<byte[]> ComputeHtlcPreimageAsync(Guid transferId, CancellationToken ct = default) =>
+        Task.FromResult(_keys.ComputePreimage(transferId.ToString("N")));
+
+    /// <inheritdoc/>
     public Task<byte[]> SignCompactWithIdentityKeyAsync(byte[] messageHash, CancellationToken ct = default)
     {
         var hash = new uint256(messageHash);

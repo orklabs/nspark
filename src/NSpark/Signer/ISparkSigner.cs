@@ -267,4 +267,14 @@ public interface ISparkSigner
     /// </summary>
     public Task<byte[]> SignSchnorrWithIdentityKeyAsync(byte[] messageHash, CancellationToken ct = default) =>
         throw new NotSupportedException("This signer does not make Schnorr signatures with the identity key.");
+
+    /// <summary>
+    /// The 32-byte preimage of an HTLC this wallet creates without naming one (the reference SDK's
+    /// <c>htlcHMAC</c>): HMAC-SHA256 under the wallet's HTLC preimage key of
+    /// <paramref name="transferId"/> as 32 lowercase hex digits, so the sender can derive it again
+    /// from the transfer. The default implementation refuses: a signer that keeps keys elsewhere
+    /// implements it to let the wallet create HTLCs without naming a preimage.
+    /// </summary>
+    public Task<byte[]> ComputeHtlcPreimageAsync(Guid transferId, CancellationToken ct = default) =>
+        throw new NotSupportedException("This signer does not derive HTLC preimages.");
 }

@@ -804,6 +804,87 @@ public class ReferenceFeatureIntegrationTests
         }
     }
 
+    [Test]
+    [CancelAfter(120_000)]
+    public async Task A_wallets_lightning_htlcs_read_back_page_by_page_and_by_their_hashes(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var first = await wallet.QueryHtlcsAsync(role: HtlcRole.Sender, limit: 5, ct: ct);
+        TestContext.Out.WriteLine($"{first.Htlcs.Count} HTLC(s) sent, next offset {first.NextOffset}");
+        foreach (var htlc in first.Htlcs)
+        {
+            TestContext.Out.WriteLine($"  {htlc.PaymentHash}: {htlc.Status}, preimage {(htlc.Preimage is null ? "hidden" : "shared")}, transfer {htlc.Transfer?.Id}");
+        }
+
+        if (first.Htlcs.Count == 0)
+        {
+            Assert.Inconclusive("Wallet A has sent no Lightning payment to read back.");
+            return;
+        }
+
+        var again = await wallet.QueryHtlcsAsync(paymentHashes: first.Htlcs.Select(h => h.PaymentHash).ToList(), role: HtlcRole.Sender, ct: ct);
+        Assert.That(again.Htlcs.Select(h => h.PaymentHash), Is.SupersetOf(first.Htlcs.Select(h => h.PaymentHash).Distinct()));
+        if (first.NextOffset is { } next)
+        {
+            var second = await wallet.QueryHtlcsAsync(role: HtlcRole.Sender, limit: 5, offset: next, ct: ct);
+            Assert.That(second.Htlcs.Select(h => h.PaymentHash), Is.Not.EquivalentTo(first.Htlcs.Select(h => h.PaymentHash)));
+        }
+    }
+
+    [Test, Explicit(MovesSats)]
+    [CancelAfter(600_000)]
+    public async Task An_htlc_pays_its_receiver_once_the_receiver_reveals_the_preimage(CancellationToken ct)
+    {
+        var sender = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var receiver = await _client.CreateWalletAsync(TestSecrets.MnemonicB);
+        await receiver.ClaimPendingTransfersAsync(ct);
+        var before = (await receiver.GetBalanceAsync(ct)).SatsBalance.Owned;
+        const long amount = 10;
+
+        SparkTransfer transfer;
+        try
+        {
+            transfer = await sender.CreateHtlcAsync(receiver.GetSparkAddress(), amount, DateTimeOffset.UtcNow.AddHours(1), ct: ct);
+        }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.PermissionDenied
+            && ex.Status.Detail.Contains("session identity does not match request identity", StringComparison.Ordinal))
+        {
+            // Since September 2026 the operators refuse to create an HTLC between two wallets; they
+            // accept HTLCs only to and from the SSP (breez/spark-sdk#1123). The request is the
+            // reference SDK's. Once they accept one again, this runs to the end.
+            Assert.Inconclusive($"The operators refuse HTLCs between wallets: {ex.Status.Detail}");
+            return;
+        }
+
+        var preimage = Convert.ToHexString(await sender.GetHtlcPreimageAsync(transfer.Id, ct));
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Convert.FromHexString(preimage))).ToLowerInvariant();
+        TestContext.Out.WriteLine($"HTLC {transfer.Id}: {transfer.Status}, hash {hash}");
+
+        var waiting = await receiver.QueryHtlcsAsync(paymentHashes: [hash], ct: ct);
+        var htlc = waiting.Htlcs.Single();
+        TestContext.Out.WriteLine($"the receiver sees it {htlc.Status}, from {htlc.SenderIdentityPublicKey}");
+        Assert.That(htlc.Status, Is.EqualTo(HtlcStatus.WaitingForPreimage));
+        Assert.That(htlc.SenderIdentityPublicKey, Is.EqualTo(sender.IdentityPublicKeyHex));
+
+        var claimed = await receiver.ClaimHtlcAsync(preimage, ct);
+        TestContext.Out.WriteLine($"claimed {claimed.Id}: {claimed.Status}");
+        await WaitForAsync(
+            async () =>
+            {
+                await receiver.ClaimPendingTransfersAsync(ct);
+                return (await receiver.GetBalanceAsync(ct)).SatsBalance.Owned >= before + amount;
+            },
+            "the receiver to hold the HTLC's sats",
+            ct);
+        var shared = (await sender.QueryHtlcsAsync(paymentHashes: [hash], role: HtlcRole.Sender, ct: ct)).Htlcs.Single();
+        TestContext.Out.WriteLine($"the sender sees it {shared.Status}");
+        Assert.That(shared.Status, Is.EqualTo(HtlcStatus.PreimageShared));
+        Assert.That(shared.Preimage, Is.EqualTo(preimage.ToLowerInvariant()));
+
+        await receiver.SendAsync(sender.GetSparkAddress(), amount, transferId: null, ct);
+        await sender.ClaimPendingTransfersAsync(ct);
+    }
+
     /// <summary>NSPK, the test token wallet A issued.</summary>
     private async Task<string> NspkAsync(CancellationToken ct)
     {

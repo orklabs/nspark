@@ -601,6 +601,38 @@ public static class LightningService
         // Select leaves covering invoice amount + fee (exact match or swap).
         var selectedLeaves = await wallet.SelectLeavesWithSwapAsync(totalNeeded, ct).ConfigureAwait(false);
 
+        // 16 days from now, as the reference SDK sets it.
+        var transferRequest = await wallet.HtlcTransferRequestAsync(
+            selectedLeaves, sspPubKey, payment.Invoice.PaymentHash, transferId, DateTimeOffset.UtcNow + TransferService.TransferExpiry, PayOperation, ct)
+            .ConfigureAwait(false);
+        var paymentHash = payment.Invoice.PaymentHash;
+
+        // ── One call to initiate_preimage_swap_v3 ──
+        var swapRequest = PreimageSwapRequest(
+            paymentHash, payment.AmountSats, payment.EncodedInvoice, feeSats, transferRequest);
+
+        return await wallet.SubmitPreimageSwapAsync(
+            swapRequest, PreimageSwapIdempotencyKey(payment.IdempotencyKey, transferId), payment.Invoice.PaymentHashHex, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The HTLC transfer of <paramref name="selectedLeaves"/> to <paramref name="receiverIdentityPublicKey"/>
+    /// (the reference SDK's <c>prepareTransferForLightning</c>): the leaves' key tweaks for the
+    /// receiver, and refunds that pay the receiver against the preimage of
+    /// <paramref name="paymentHash"/>, or this wallet after the HTLC's timelock.
+    /// </summary>
+    internal static async Task<StartTransferRequest> HtlcTransferRequestAsync(
+        this SparkWallet wallet,
+        IReadOnlyList<SparkLeaf> selectedLeaves,
+        byte[] receiverIdentityPublicKey,
+        byte[] paymentHash,
+        string transferId,
+        DateTimeOffset expiryTime,
+        string operation,
+        CancellationToken ct)
+    {
+        var options = wallet.Options;
         var coordinatorClient = wallet.GetCoordinatorClient();
         var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
         var networkStr = FrostSigningHelper.GetNetworkString(options.Network);
@@ -616,7 +648,7 @@ public static class LightningService
         // Encrypted per-SO tweak packages from the signer: all share material stays inside the
         // signer's trust boundary; the wallet only sees the encrypted blobs.
         var leafDescriptors = selectedLeaves
-            .Select(l => new SendTweakLeafDescriptor(l.Id, sspPubKey))
+            .Select(l => new SendTweakLeafDescriptor(l.Id, receiverIdentityPublicKey))
             .ToList();
         var encryptedBatch = await wallet.Signer.BuildEncryptedSendTweaksAsync(
             leafDescriptors, soTargets, transferId, threshold, ct).ConfigureAwait(false);
@@ -636,12 +668,11 @@ public static class LightningService
         if (htlcCommitments.Count < 3 * selectedLeaves.Count)
         {
             throw new SparkUntrustedResponseException(
-                PayOperation, $"Got {htlcCommitments.Count} signing commitments, need {3 * selectedLeaves.Count}.");
+                operation, $"Got {htlcCommitments.Count} signing commitments, need {3 * selectedLeaves.Count}.");
         }
 
         // HTLC refund transactions (signRefundsForLightning). The seqlock path pays the sender.
         var senderPubKey = wallet.IdentityPublicKey;
-        var paymentHash = payment.Invoice.PaymentHash;
         var htlcCpfpJobs = new List<UserSignedTxSigningJob>();
         var htlcDirectJobs = new List<UserSignedTxSigningJob>();
         var htlcDirectFromCpfpJobs = new List<UserSignedTxSigningJob>();
@@ -652,12 +683,12 @@ public static class LightningService
             var node = leaf.Node;
             var verifyingKey = node.VerifyingPublicKey.ToByteArray();
             var nodeTxBytes = node.NodeTx.ToByteArray();
-            var (htlcSeq, htlcDirectSeq) = TimelockHelper.HtlcSequences(node.RefundTx.ToByteArray(), PayOperation, leaf.Id);
+            var (htlcSeq, htlcDirectSeq) = TimelockHelper.HtlcSequences(node.RefundTx.ToByteArray(), operation, leaf.Id);
 
             // CPFP HTLC refund (no fee applied).
             var cpfpHtlc = SparkTxBuilder.HtlcTransaction(
                 nodeTx: nodeTxBytes, vout: 0, sequence: htlcSeq,
-                paymentHash: paymentHash, hashlockPubkey: sspPubKey,
+                paymentHash: paymentHash, hashlockPubkey: receiverIdentityPublicKey,
                 seqlockPubkey: senderPubKey, htlcSequence: LightningHtlcSequence,
                 applyFee: false, network: networkStr);
             htlcCpfpJobs.Add(await FrostSigningHelper.BuildSigningJobAsync(
@@ -673,7 +704,7 @@ public static class LightningService
                 // Pays the fee for the direct node's amount, which already paid one.
                 var directHtlc = SparkTxBuilder.HtlcTransaction(
                     nodeTx: node.DirectTx.ToByteArray(), vout: 0, sequence: htlcDirectSeq,
-                    paymentHash: paymentHash, hashlockPubkey: sspPubKey,
+                    paymentHash: paymentHash, hashlockPubkey: receiverIdentityPublicKey,
                     seqlockPubkey: senderPubKey, htlcSequence: LightningHtlcSequence,
                     applyFee: true, network: networkStr);
                 htlcDirectJobs.Add(await FrostSigningHelper.BuildSigningJobAsync(
@@ -686,7 +717,7 @@ public static class LightningService
             // DirectFromCpfp HTLC refund (always, from the cpfp node tx).
             var directFromCpfpHtlc = SparkTxBuilder.HtlcTransaction(
                 nodeTx: nodeTxBytes, vout: 0, sequence: htlcDirectSeq,
-                paymentHash: paymentHash, hashlockPubkey: sspPubKey,
+                paymentHash: paymentHash, hashlockPubkey: receiverIdentityPublicKey,
                 seqlockPubkey: senderPubKey, htlcSequence: LightningHtlcSequence,
                 applyFee: true, network: networkStr);
             htlcDirectFromCpfpJobs.Add(await FrostSigningHelper.BuildSigningJobAsync(
@@ -712,23 +743,16 @@ public static class LightningService
         transferPackage.UserSignature = ByteString.CopyFrom(
             await wallet.Signer.SignWithIdentityKeyAsync(packageHash, ct).ConfigureAwait(false));
 
-        // ── One call to initiate_preimage_swap_v3 ──
         var transferRequest = new StartTransferRequest
         {
             TransferId = transferId,
             OwnerIdentityPublicKey = ByteString.CopyFrom(senderPubKey),
-            ReceiverIdentityPublicKey = ByteString.CopyFrom(sspPubKey),
-            // 16 days from now, as the reference SDK sets it.
-            ExpiryTime = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(
-                DateTimeOffset.UtcNow + TransferService.TransferExpiry),
+            ReceiverIdentityPublicKey = ByteString.CopyFrom(receiverIdentityPublicKey),
+            ExpiryTime = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(expiryTime),
             TransferPackage = transferPackage,
         };
-        var swapRequest = PreimageSwapRequest(
-            paymentHash, payment.AmountSats, payment.EncodedInvoice, feeSats, transferRequest);
 
-        return await wallet.SubmitPreimageSwapAsync(
-            swapRequest, PreimageSwapIdempotencyKey(payment.IdempotencyKey, transferId), payment.Invoice.PaymentHashHex, ct)
-            .ConfigureAwait(false);
+        return transferRequest;
     }
 
     /// <summary>

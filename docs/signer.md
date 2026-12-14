@@ -96,6 +96,7 @@ public interface ISparkSigner
     // ── Optional (default implementations throw NotSupportedException) ──────
     Task<byte[]> SignTaprootKeySpendAsync(SparkWalletKey key, byte[] sighash, CancellationToken ct = default);
     Task<byte[]> SignSchnorrWithIdentityKeyAsync(byte[] messageHash, CancellationToken ct = default);
+    Task<byte[]> ComputeHtlcPreimageAsync(Guid transferId, CancellationToken ct = default);
 }
 ```
 

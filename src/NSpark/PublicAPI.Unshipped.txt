@@ -2021,6 +2021,45 @@ static NSpark.Services.TokenHistoryService.QueryTokenTransactionsAsync(this NSpa
 static NSpark.Services.TokenHistoryService.QueryTokenTransactionsByHashAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IEnumerable<string!>! transactionHashesHex, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenTransactionRecord!>!>!
 static NSpark.Services.TokenService.BatchTransferTokensAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IEnumerable<NSpark.Models.TokenTransferOutput!>! outputs, NSpark.Models.TokenSelectionStrategy strategy = NSpark.Models.TokenSelectionStrategy.SmallFirst, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenTransferResult!>!
 static NSpark.Services.TokenService.OptimizeTokenOutputsAsync(this NSpark.SparkWallet! wallet, int threshold = 50, int maxOutputs = 300, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenOutputConsolidation?>!
+NSpark.Models.Htlc
+NSpark.Models.Htlc.<Clone>$() -> NSpark.Models.Htlc!
+NSpark.Models.Htlc.CreatedAt.get -> System.DateTimeOffset
+NSpark.Models.Htlc.CreatedAt.init -> void
+NSpark.Models.Htlc.Deconstruct(out string! PaymentHash, out NSpark.Models.HtlcStatus Status, out string? Preimage, out string! SenderIdentityPublicKey, out string! ReceiverIdentityPublicKey, out System.DateTimeOffset CreatedAt, out NSpark.Models.SparkTransfer? Transfer) -> void
+NSpark.Models.Htlc.Equals(NSpark.Models.Htlc? other) -> bool
+NSpark.Models.Htlc.Htlc(string! PaymentHash, NSpark.Models.HtlcStatus Status, string? Preimage, string! SenderIdentityPublicKey, string! ReceiverIdentityPublicKey, System.DateTimeOffset CreatedAt, NSpark.Models.SparkTransfer? Transfer) -> void
+NSpark.Models.Htlc.PaymentHash.get -> string!
+NSpark.Models.Htlc.PaymentHash.init -> void
+NSpark.Models.Htlc.Preimage.get -> string?
+NSpark.Models.Htlc.Preimage.init -> void
+NSpark.Models.Htlc.ReceiverIdentityPublicKey.get -> string!
+NSpark.Models.Htlc.ReceiverIdentityPublicKey.init -> void
+NSpark.Models.Htlc.SenderIdentityPublicKey.get -> string!
+NSpark.Models.Htlc.SenderIdentityPublicKey.init -> void
+NSpark.Models.Htlc.Status.get -> NSpark.Models.HtlcStatus
+NSpark.Models.Htlc.Status.init -> void
+NSpark.Models.Htlc.Transfer.get -> NSpark.Models.SparkTransfer?
+NSpark.Models.Htlc.Transfer.init -> void
+NSpark.Models.HtlcPage
+NSpark.Models.HtlcPage.<Clone>$() -> NSpark.Models.HtlcPage!
+NSpark.Models.HtlcPage.Deconstruct(out System.Collections.Generic.IReadOnlyList<NSpark.Models.Htlc!>! Htlcs, out long? NextOffset) -> void
+NSpark.Models.HtlcPage.Equals(NSpark.Models.HtlcPage? other) -> bool
+NSpark.Models.HtlcPage.HtlcPage(System.Collections.Generic.IReadOnlyList<NSpark.Models.Htlc!>! Htlcs, long? NextOffset) -> void
+NSpark.Models.HtlcPage.Htlcs.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.Htlc!>!
+NSpark.Models.HtlcPage.Htlcs.init -> void
+NSpark.Models.HtlcPage.NextOffset.get -> long?
+NSpark.Models.HtlcPage.NextOffset.init -> void
+NSpark.Models.HtlcRole
+NSpark.Models.HtlcRole.Receiver = 0 -> NSpark.Models.HtlcRole
+NSpark.Models.HtlcRole.ReceiverAndSender = 2 -> NSpark.Models.HtlcRole
+NSpark.Models.HtlcRole.Sender = 1 -> NSpark.Models.HtlcRole
+NSpark.Models.HtlcStatus
+NSpark.Models.HtlcStatus.PreimageShared = 1 -> NSpark.Models.HtlcStatus
+NSpark.Models.HtlcStatus.Returned = 2 -> NSpark.Models.HtlcStatus
+NSpark.Models.HtlcStatus.WaitingForPreimage = 0 -> NSpark.Models.HtlcStatus
+NSpark.Services.HtlcService
+NSpark.Signer.ISparkSigner.ComputeHtlcPreimageAsync(System.Guid transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+NSpark.Signer.SparkSigner.ComputeHtlcPreimageAsync(System.Guid transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
 NSpark.SparkConnection.CreateReadonlyClient() -> NSpark.SparkReadonlyClient!
 NSpark.SparkConnection.CreateReadonlyClientAsync(NSpark.Signer.ISparkSigner! signer, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.SparkReadonlyClient!>!
 NSpark.SparkConnection.CreateReadonlyClientAsync(string! mnemonic, int? account = null, string? passphrase = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.SparkReadonlyClient!>!
@@ -2040,3 +2079,19 @@ NSpark.SparkReadonlyClient.GetUnusedDepositAddressesAsync(string! sparkAddress, 
 NSpark.SparkReadonlyClient.GetUtxosForDepositAddressAsync(string! depositAddress, bool excludeClaimed = true, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.DepositUtxo!>!>!
 NSpark.SparkReadonlyClient.Network.get -> NSpark.SparkNetwork
 NSpark.SparkReadonlyClient.ViewerIdentityPublicKeyHex.get -> string?
+override NSpark.Models.Htlc.Equals(object? obj) -> bool
+override NSpark.Models.Htlc.GetHashCode() -> int
+override NSpark.Models.Htlc.ToString() -> string!
+override NSpark.Models.HtlcPage.Equals(object? obj) -> bool
+override NSpark.Models.HtlcPage.GetHashCode() -> int
+override NSpark.Models.HtlcPage.ToString() -> string!
+static NSpark.Models.Htlc.operator !=(NSpark.Models.Htlc? left, NSpark.Models.Htlc? right) -> bool
+static NSpark.Models.Htlc.operator ==(NSpark.Models.Htlc? left, NSpark.Models.Htlc? right) -> bool
+static NSpark.Models.HtlcPage.operator !=(NSpark.Models.HtlcPage? left, NSpark.Models.HtlcPage? right) -> bool
+static NSpark.Models.HtlcPage.operator ==(NSpark.Models.HtlcPage? left, NSpark.Models.HtlcPage? right) -> bool
+static NSpark.Services.HtlcService.ClaimHtlcAsync(this NSpark.SparkWallet! wallet, string! preimage, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!
+static NSpark.Services.HtlcService.CreateHtlcAsync(this NSpark.SparkWallet! wallet, string! receiverSparkAddress, long amountSats, System.DateTimeOffset expiryTime, string? preimage = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkTransfer!>!
+static NSpark.Services.HtlcService.CreateHtlcReceiverSpendTxAsync(this NSpark.SparkWallet! wallet, string! htlcTransaction, string! paymentHash, string! hashLockPublicKey, string! sequenceLockPublicKey, string! preimage, long satsPerVbyte, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+static NSpark.Services.HtlcService.CreateHtlcSenderSpendTxAsync(this NSpark.SparkWallet! wallet, string! htlcTransaction, string! paymentHash, string! hashLockPublicKey, string! sequenceLockPublicKey, long satsPerVbyte, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+static NSpark.Services.HtlcService.GetHtlcPreimageAsync(this NSpark.SparkWallet! wallet, string! transferId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+static NSpark.Services.HtlcService.QueryHtlcsAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IReadOnlyList<string!>? paymentHashes = null, System.Collections.Generic.IReadOnlyList<string!>? transferIds = null, NSpark.Models.HtlcStatus? status = null, NSpark.Models.HtlcRole role = NSpark.Models.HtlcRole.Receiver, int limit = 100, long offset = 0, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.HtlcPage!>!

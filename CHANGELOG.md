@@ -131,6 +131,19 @@ operator stand-in and, where no funds move, against mainnet:
   operators refuse invoices in any other order.
 - **Several receivers in one transfer.** `SendToManyAsync(receivers, transferId)` pays several
   Spark addresses in one atomic transfer.
+- **Hash-locked transfers (HTLCs).**
+  - `CreateHtlcAsync(receiver, amount, expiry, preimage)` locks a transfer to a payment hash.
+    Mainnet operators refuse one between two wallets (`RpcException` `PermissionDenied`, "session
+    identity does not match request identity"), and the HTLC is not created.
+  - The receiver claims it with `ClaimHtlcAsync(preimage)`.
+  - `QueryHtlcsAsync` lists HTLCs. `GetHtlcPreimageAsync(transferId)` returns the preimage the
+    wallet derives for its own HTLCs.
+  - Two calls build the on-chain spends: `CreateHtlcSenderSpendTxAsync` after the timelock, and
+    `CreateHtlcReceiverSpendTxAsync` with the preimage.
+- **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
+  `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
+  implementations throw `NotSupportedException`. A custom signer still compiles and works,
+  except for the features that need the new members. `SparkSigner` implements all three.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key
