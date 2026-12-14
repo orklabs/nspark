@@ -40,6 +40,29 @@ The `NSpark.csproj` `<None Include=… Condition="Exists(…)" />` rules pack
 whatever binaries are present. Missing RIDs do not break the local build;
 they break consumers on that platform.
 
+## Source commit
+
+The shipped binaries are built from `buildonspark/spark` at
+[`51af50a`](https://github.com/buildonspark/spark/commit/51af50a09262769543c3f96713e89911ad924a1e)
+(2026-04-30). The exact commit was not recorded when they were built, but
+the binaries pin it down to a range that compiles the same library:
+
+- They export exactly the 34 functions of `spark-frost-uniffi/src/spark_frost.udl`
+  as it stands from `fb57545` (2026-02-18, which added the 4 VSS functions)
+  through `51af50a`; the UDL and `lib.rs` do not change in between.
+- Their panic paths embed the dependency revisions `signer/Cargo.lock` locks
+  over that range: frost at git revision `9aaf1b6`, `ecies` 0.2.10,
+  `bitcoin` 0.32.7, `k256` 0.13.4 and `secp256k1` 0.29.1. The next change
+  under `signer/`, `a841514` (2026-05-04), moves frost to `20585f1`.
+- The only `spark-frost` change in the range, `dfcf6aa` (2026-03-02), adds
+  operator-side signing functions the UniFFI crate never calls.
+
+Rebuild from `51af50a`, the last commit of the range. `main` builds a
+different library (other dependency revisions and later signer changes),
+and the newer `spark-frost` code that later reference SDK releases ship
+(adaptor signatures v2, the fee-aware direct refund, the guarded HTLC
+script) is not public. The native build workflow defaults to this commit.
+
 ## Prerequisites
 
 - **Rust toolchain** (1.88+): `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
@@ -56,8 +79,11 @@ they break consumers on that platform.
 ### 1. Clone the Spark repository
 
 ```bash
-git clone --depth 1 https://github.com/buildonspark/spark.git /tmp/spark-build
+git clone https://github.com/buildonspark/spark.git /tmp/spark-build
+git -C /tmp/spark-build checkout 51af50a09262769543c3f96713e89911ad924a1e
 ```
+
+See [Source commit](#source-commit) for why this commit.
 
 ### 2. Ensure spark-frost-uniffi is in the workspace
 

@@ -16,16 +16,19 @@ on:
   workflow_dispatch:
     inputs:
       spark_ref:
+        # The commit the shipped binaries match (docs/native-build.md, "Source
+        # commit"). main builds a different library: change this only together
+        # with the bindings and the binaries.
         description: buildonspark/spark git ref to build (branch, tag, or SHA)
         required: false
-        default: main
+        default: 51af50a09262769543c3f96713e89911ad924a1e
 
 permissions:
   contents: read
 
 env:
   SPARK_REPO: buildonspark/spark
-  SPARK_REF: ${{ github.event.inputs.spark_ref || 'main' }}
+  SPARK_REF: ${{ github.event.inputs.spark_ref || '51af50a09262769543c3f96713e89911ad924a1e' }}
 
 jobs:
   build:
