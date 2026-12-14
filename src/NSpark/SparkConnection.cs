@@ -176,6 +176,47 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
         return new SparkWallet(this, signer, sspClient, identityPubKey, depositPubKey);
     }
 
+    /// <summary>
+    /// A read-only client that signs in as no one: it reads, for any wallet, what the operators
+    /// show anyone. See <see cref="SparkReadonlyClient"/>.
+    /// </summary>
+    public SparkReadonlyClient CreateReadonlyClient() => new(new OperatorReader(this, session: null));
+
+    /// <summary>
+    /// A read-only client that signs in as the identity <paramref name="mnemonic"/> derives, with
+    /// the same default account as a wallet: it reads what that identity may, such as a private
+    /// wallet that granted it read access with <c>SetViewerIdentityPublicKeyAsync</c>. The
+    /// mnemonic stays in this process; only its identity's signature leaves it, to sign in.
+    /// </summary>
+    /// <param name="mnemonic">The viewer's BIP-39 phrase.</param>
+    /// <param name="account">The account; by default 1, or 0 on regtest, as for a wallet.</param>
+    /// <param name="passphrase">Optional BIP-39 passphrase.</param>
+    /// <param name="ct">Cancels the key derivation.</param>
+    /// <exception cref="Exceptions.SparkConfigurationException">The mnemonic fails BIP-39 validation.</exception>
+#pragma warning disable RS0026 // Optional parameters on parallel overloads — alpha API.
+    public async Task<SparkReadonlyClient> CreateReadonlyClientAsync(
+        string mnemonic,
+        int? account = null,
+        string? passphrase = null,
+        CancellationToken ct = default)
+#pragma warning restore RS0026
+    {
+        var viewer = await CreateWalletAsync(mnemonic, account, passphrase, ct).ConfigureAwait(false);
+        return new SparkReadonlyClient(new OperatorReader(this, viewer));
+    }
+
+    /// <summary>
+    /// A read-only client that signs in as <paramref name="signer"/>'s identity: it reads what that
+    /// identity may.
+    /// </summary>
+#pragma warning disable RS0026
+    public async Task<SparkReadonlyClient> CreateReadonlyClientAsync(ISparkSigner signer, CancellationToken ct = default)
+#pragma warning restore RS0026
+    {
+        var viewer = await CreateWalletAsync(signer, ct).ConfigureAwait(false);
+        return new SparkReadonlyClient(new OperatorReader(this, viewer));
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {

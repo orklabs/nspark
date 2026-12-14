@@ -24,3 +24,18 @@ public sealed record StaticDepositAddress(
 public sealed record DepositUtxo(
     string Txid,
     uint Vout);
+
+/// <summary>An output paid to one of an identity's static deposit addresses.</summary>
+/// <param name="Address">The static deposit address it pays.</param>
+/// <param name="Txid">Transaction id (hex, big-endian display form).</param>
+/// <param name="Vout">Output index within the transaction.</param>
+/// <param name="IsConfirmed">Whether the operators count it as confirmed.</param>
+/// <param name="AmountSats">Its value, as the operators report it (0 when they do not).</param>
+public sealed record StaticDepositUtxo(string Address, string Txid, uint Vout, bool IsConfirmed, long AmountSats);
+
+/// <summary>A page of static deposit outputs, oldest first as the coordinator pages them.</summary>
+/// <param name="Utxos">This page's outputs.</param>
+/// <param name="HasNextPage">Whether another page follows.</param>
+/// <param name="NextCursor">The cursor of the next page, when one follows.</param>
+public sealed record StaticDepositUtxoPage(IReadOnlyList<StaticDepositUtxo> Utxos, bool HasNextPage, string? NextCursor);
+

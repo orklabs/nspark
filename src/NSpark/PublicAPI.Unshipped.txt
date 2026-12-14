@@ -1250,3 +1250,57 @@ NSpark.Models.WalletSettings.WalletSettings(string! OwnerIdentityPublicKeyHex, b
 NSpark.SparkConnection.DeriveIdentityPublicKeyHex(string! mnemonic, int? account = null, string? passphrase = null) -> string!
 static NSpark.Services.PrivacyService.ClearViewerIdentityPublicKeyAsync(this NSpark.SparkWallet! wallet, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.WalletSettings!>!
 static NSpark.Services.PrivacyService.SetViewerIdentityPublicKeyAsync(this NSpark.SparkWallet! wallet, string! viewerIdentityPublicKeyHex, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.WalletSettings!>!
+NSpark.Models.StaticDepositUtxo
+NSpark.Models.StaticDepositUtxo.<Clone>$() -> NSpark.Models.StaticDepositUtxo!
+NSpark.Models.StaticDepositUtxo.Address.get -> string!
+NSpark.Models.StaticDepositUtxo.Address.init -> void
+NSpark.Models.StaticDepositUtxo.AmountSats.get -> long
+NSpark.Models.StaticDepositUtxo.AmountSats.init -> void
+NSpark.Models.StaticDepositUtxo.Deconstruct(out string! Address, out string! Txid, out uint Vout, out bool IsConfirmed, out long AmountSats) -> void
+NSpark.Models.StaticDepositUtxo.Equals(NSpark.Models.StaticDepositUtxo? other) -> bool
+NSpark.Models.StaticDepositUtxo.IsConfirmed.get -> bool
+NSpark.Models.StaticDepositUtxo.IsConfirmed.init -> void
+NSpark.Models.StaticDepositUtxo.StaticDepositUtxo(string! Address, string! Txid, uint Vout, bool IsConfirmed, long AmountSats) -> void
+NSpark.Models.StaticDepositUtxo.Txid.get -> string!
+NSpark.Models.StaticDepositUtxo.Txid.init -> void
+NSpark.Models.StaticDepositUtxo.Vout.get -> uint
+NSpark.Models.StaticDepositUtxo.Vout.init -> void
+NSpark.Models.StaticDepositUtxoPage
+NSpark.Models.StaticDepositUtxoPage.<Clone>$() -> NSpark.Models.StaticDepositUtxoPage!
+NSpark.Models.StaticDepositUtxoPage.Deconstruct(out System.Collections.Generic.IReadOnlyList<NSpark.Models.StaticDepositUtxo!>! Utxos, out bool HasNextPage, out string? NextCursor) -> void
+NSpark.Models.StaticDepositUtxoPage.Equals(NSpark.Models.StaticDepositUtxoPage? other) -> bool
+NSpark.Models.StaticDepositUtxoPage.HasNextPage.get -> bool
+NSpark.Models.StaticDepositUtxoPage.HasNextPage.init -> void
+NSpark.Models.StaticDepositUtxoPage.NextCursor.get -> string?
+NSpark.Models.StaticDepositUtxoPage.NextCursor.init -> void
+NSpark.Models.StaticDepositUtxoPage.StaticDepositUtxoPage(System.Collections.Generic.IReadOnlyList<NSpark.Models.StaticDepositUtxo!>! Utxos, bool HasNextPage, string? NextCursor) -> void
+NSpark.Models.StaticDepositUtxoPage.Utxos.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.StaticDepositUtxo!>!
+NSpark.Models.StaticDepositUtxoPage.Utxos.init -> void
+const NSpark.Services.DepositService.MaxStaticDepositUtxoPageSize = 1000 -> int
+override NSpark.Models.StaticDepositUtxo.Equals(object? obj) -> bool
+override NSpark.Models.StaticDepositUtxo.GetHashCode() -> int
+override NSpark.Models.StaticDepositUtxo.ToString() -> string!
+override NSpark.Models.StaticDepositUtxoPage.Equals(object? obj) -> bool
+override NSpark.Models.StaticDepositUtxoPage.GetHashCode() -> int
+override NSpark.Models.StaticDepositUtxoPage.ToString() -> string!
+static NSpark.Models.StaticDepositUtxo.operator !=(NSpark.Models.StaticDepositUtxo? left, NSpark.Models.StaticDepositUtxo? right) -> bool
+static NSpark.Models.StaticDepositUtxo.operator ==(NSpark.Models.StaticDepositUtxo? left, NSpark.Models.StaticDepositUtxo? right) -> bool
+static NSpark.Models.StaticDepositUtxoPage.operator !=(NSpark.Models.StaticDepositUtxoPage? left, NSpark.Models.StaticDepositUtxoPage? right) -> bool
+static NSpark.Models.StaticDepositUtxoPage.operator ==(NSpark.Models.StaticDepositUtxoPage? left, NSpark.Models.StaticDepositUtxoPage? right) -> bool
+static NSpark.Services.DepositService.GetStaticDepositUtxosAsync(this NSpark.SparkWallet! wallet, string? identityPublicKeyHex = null, int pageSize = 50, string? cursor = null, bool excludeClaimed = false, bool includePending = false, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.StaticDepositUtxoPage!>!
+NSpark.SparkConnection.CreateReadonlyClient() -> NSpark.SparkReadonlyClient!
+NSpark.SparkConnection.CreateReadonlyClientAsync(NSpark.Signer.ISparkSigner! signer, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.SparkReadonlyClient!>!
+NSpark.SparkConnection.CreateReadonlyClientAsync(string! mnemonic, int? account = null, string? passphrase = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.SparkReadonlyClient!>!
+NSpark.SparkReadonlyClient
+NSpark.SparkReadonlyClient.GetAvailableBalanceAsync(string! sparkAddress, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+NSpark.SparkReadonlyClient.GetPendingTransfersAsync(string! sparkAddress, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkTransfer!>!>!
+NSpark.SparkReadonlyClient.GetSatsBalanceAsync(string! sparkAddress, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SatsBalance!>!
+NSpark.SparkReadonlyClient.GetStaticDepositAddressesAsync(string! sparkAddress, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.StaticDepositAddress!>!>!
+NSpark.SparkReadonlyClient.GetStaticDepositUtxosAsync(string! sparkAddress, int pageSize = 50, string? cursor = null, bool excludeClaimed = false, bool includePending = false, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.StaticDepositUtxoPage!>!
+NSpark.SparkReadonlyClient.GetTokenBalancesAsync(string! sparkAddress, System.Collections.Generic.IEnumerable<string!>? tokenIdentifiers = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenBalance!>!>!
+NSpark.SparkReadonlyClient.GetTransfersAsync(string! sparkAddress, int limit = 100, long offset = 0, System.DateTimeOffset? createdAfter = null, System.DateTimeOffset? createdBefore = null, NSpark.Services.TransferDirection direction = NSpark.Services.TransferDirection.Both, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TransferPage!>!
+NSpark.SparkReadonlyClient.GetTransfersByIdsAsync(System.Collections.Generic.IEnumerable<string!>! transferIds, string? sparkAddress = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkTransfer!>!>!
+NSpark.SparkReadonlyClient.GetUnusedDepositAddressesAsync(string! sparkAddress, int limit = 100, int offset = 0, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.UnusedDepositAddress!>!>!
+NSpark.SparkReadonlyClient.GetUtxosForDepositAddressAsync(string! depositAddress, bool excludeClaimed = true, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NSpark.Models.DepositUtxo!>!>!
+NSpark.SparkReadonlyClient.Network.get -> NSpark.SparkNetwork
+NSpark.SparkReadonlyClient.ViewerIdentityPublicKeyHex.get -> string?

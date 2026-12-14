@@ -1,4 +1,5 @@
 using Google.Protobuf;
+using NSpark.Connection;
 using NSpark.Models;
 using NSpark.Proto;
 
@@ -124,27 +125,7 @@ public static class BalanceService
     {
         ArgumentNullException.ThrowIfNull(wallet);
 
-        var nodesTask = wallet.QueryAvailableNodesAsync(ct);
-        var inFlightTask = wallet.QueryInFlightTransfersAsync(ct);
-        var pendingTask = wallet.QueryAllPendingTransfersAsync(ct);
-        await Task.WhenAll(nodesTask, inFlightTask, pendingTask).ConfigureAwait(false);
-
-        var summary = SummarizeNodes(await nodesTask.ConfigureAwait(false));
-        var availableIds = summary.Leaves.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
-        var inFlight = await inFlightTask.ConfigureAwait(false);
-        var lockedSats = LeafSats(inFlight, availableIds);
-        var excluded = new HashSet<string>(availableIds, StringComparer.Ordinal);
-        excluded.UnionWith(inFlight.SelectMany(t => t.Leaves).Where(l => l.Leaf is not null).Select(l => l.Leaf.Id));
-        var incomingSats = IncomingSats(await pendingTask.ConfigureAwait(false), excluded, wallet.IdentityPublicKey);
-
-        var satsBalance = new SatsBalance(
-            Available: summary.Available,
-            Owned: summary.Available + summary.Frozen + summary.Returned + lockedSats,
-            Incoming: incomingSats,
-            Frozen: summary.Frozen)
-        {
-            Returned = summary.Returned,
-        };
+        var (satsBalance, leaves) = await GetSatsBalanceAsync(wallet, ct).ConfigureAwait(false);
 
         // Best effort: tokens anyone can send must not cost the wallet its sats balance.
         // GetTokenBalancesAsync reports what went wrong. A cancelled call still throws rather
@@ -160,7 +141,46 @@ public static class BalanceService
             tokenBalances = Array.Empty<TokenBalance>();
         }
 
-        return new WalletBalance(satsBalance, tokenBalances, summary.Leaves);
+        return new WalletBalance(satsBalance, tokenBalances, leaves);
+    }
+
+    /// <summary>
+    /// The sats balance alone, and the AVAILABLE leaves it counts: the wallet's leaves as
+    /// <see cref="QueryLeafNodesAsync(SparkWallet, CancellationToken)"/> reads them.
+    /// </summary>
+    internal static Task<(SatsBalance Balance, IReadOnlyList<SparkLeaf> Leaves)> GetSatsBalanceAsync(
+        SparkWallet wallet, CancellationToken ct) =>
+        GetSatsBalanceAsync(wallet.Reader, wallet.IdentityPublicKey, ct, wallet.QueryLeafNodesAsync(ct));
+
+    /// <summary>
+    /// The sats balance of the wallet with identity <paramref name="owner"/>, and the AVAILABLE
+    /// leaves it counts, as <paramref name="reader"/> reads them.
+    /// </summary>
+    internal static async Task<(SatsBalance Balance, IReadOnlyList<SparkLeaf> Leaves)> GetSatsBalanceAsync(
+        OperatorReader reader, byte[] owner, CancellationToken ct, Task<IReadOnlyDictionary<string, TreeNode>>? leafNodes = null)
+    {
+        var nodesTask = leafNodes ?? QueryLeafNodesAsync(reader, owner, ct);
+        var inFlightTask = QueryInFlightTransfersAsync(reader, owner, ct);
+        var pendingTask = QueryAllPendingTransfersAsync(reader, owner, ct);
+        await Task.WhenAll(nodesTask, inFlightTask, pendingTask).ConfigureAwait(false);
+
+        var summary = SummarizeNodes(await nodesTask.ConfigureAwait(false));
+        var availableIds = summary.Leaves.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+        var inFlight = await inFlightTask.ConfigureAwait(false);
+        var lockedSats = LeafSats(inFlight, availableIds);
+        var excluded = new HashSet<string>(availableIds, StringComparer.Ordinal);
+        excluded.UnionWith(inFlight.SelectMany(t => t.Leaves).Where(l => l.Leaf is not null).Select(l => l.Leaf.Id));
+        var incomingSats = IncomingSats(await pendingTask.ConfigureAwait(false), excluded, owner);
+
+        var satsBalance = new SatsBalance(
+            Available: summary.Available,
+            Owned: summary.Available + summary.Frozen + summary.Returned + lockedSats,
+            Incoming: incomingSats,
+            Frozen: summary.Frozen)
+        {
+            Returned = summary.Returned,
+        };
+        return (satsBalance, summary.Leaves);
     }
 
     /// <summary>
@@ -219,23 +239,31 @@ public static class BalanceService
     /// outgoing transfers and swaps it sent that are still before the sender key tweak, and
     /// counter-transfers of its swaps until they complete.
     /// </summary>
-    internal static async Task<IReadOnlyList<Transfer>> QueryInFlightTransfersAsync(this SparkWallet wallet, CancellationToken ct)
+    internal static Task<IReadOnlyList<Transfer>> QueryInFlightTransfersAsync(this SparkWallet wallet, CancellationToken ct) =>
+        QueryInFlightTransfersAsync(wallet.Reader, wallet.IdentityPublicKey, ct);
+
+    /// <summary>The in-flight transfers of the wallet with identity <paramref name="owner"/>.</summary>
+    internal static async Task<IReadOnlyList<Transfer>> QueryInFlightTransfersAsync(OperatorReader reader, byte[] owner, CancellationToken ct)
     {
-        var outgoing = wallet.QueryAllTransferPagesAsync(senderOnly: true, OutgoingTransferTypes, SenderPendingStatuses, ct);
-        var primarySwaps = wallet.QueryAllTransferPagesAsync(senderOnly: true, PrimarySwapTypes, SenderPendingStatuses, ct);
-        var counterSwaps = wallet.QueryAllTransferPagesAsync(senderOnly: false, CounterSwapTypes, ActiveCounterSwapStatuses, ct);
+        var outgoing = QueryAllTransferPagesAsync(reader, owner, senderOnly: true, OutgoingTransferTypes, SenderPendingStatuses, ct);
+        var primarySwaps = QueryAllTransferPagesAsync(reader, owner, senderOnly: true, PrimarySwapTypes, SenderPendingStatuses, ct);
+        var counterSwaps = QueryAllTransferPagesAsync(reader, owner, senderOnly: false, CounterSwapTypes, ActiveCounterSwapStatuses, ct);
         await Task.WhenAll(outgoing, primarySwaps, counterSwaps).ConfigureAwait(false);
         return [.. await outgoing.ConfigureAwait(false), .. await primarySwaps.ConfigureAwait(false), .. await counterSwaps.ConfigureAwait(false)];
     }
 
     /// <summary>Every page of the wallet's pending inbound transfers.</summary>
-    internal static async Task<IReadOnlyList<Transfer>> QueryAllPendingTransfersAsync(this SparkWallet wallet, CancellationToken ct)
+    internal static Task<IReadOnlyList<Transfer>> QueryAllPendingTransfersAsync(this SparkWallet wallet, CancellationToken ct) =>
+        QueryAllPendingTransfersAsync(wallet.Reader, wallet.IdentityPublicKey, ct);
+
+    /// <summary>Every page of the pending inbound transfers of the wallet with identity <paramref name="receiver"/>.</summary>
+    internal static async Task<IReadOnlyList<Transfer>> QueryAllPendingTransfersAsync(OperatorReader reader, byte[] receiver, CancellationToken ct)
     {
         var transfers = new List<Transfer>();
         var offset = 0;
         while (true)
         {
-            var page = await wallet.QueryPendingTransfersAsync(TransferPageSize, offset, ct).ConfigureAwait(false);
+            var page = await ClaimService.QueryPendingTransfersAsync(reader, receiver, TransferPageSize, offset, ct).ConfigureAwait(false);
             transfers.AddRange(page);
             if (page.Count < TransferPageSize)
             {
@@ -251,16 +279,29 @@ public static class BalanceService
     /// <paramref name="statuses"/> (100 per page, the server's maximum), as the sender or as
     /// either party.
     /// </summary>
-    internal static async Task<IReadOnlyList<Transfer>> QueryAllTransferPagesAsync(
+    internal static Task<IReadOnlyList<Transfer>> QueryAllTransferPagesAsync(
         this SparkWallet wallet,
+        bool senderOnly,
+        IReadOnlyList<TransferType> types,
+        IReadOnlyList<TransferStatus> statuses,
+        CancellationToken ct) =>
+        QueryAllTransferPagesAsync(wallet.Reader, wallet.IdentityPublicKey, senderOnly, types, statuses, ct);
+
+    /// <summary>
+    /// Every page of the transfers of <paramref name="types"/> in <paramref name="statuses"/> of
+    /// the wallet with identity <paramref name="party"/>, as the sender or as either party.
+    /// </summary>
+    internal static async Task<IReadOnlyList<Transfer>> QueryAllTransferPagesAsync(
+        OperatorReader reader,
+        byte[] party,
         bool senderOnly,
         IReadOnlyList<TransferType> types,
         IReadOnlyList<TransferStatus> statuses,
         CancellationToken ct)
     {
-        var client = wallet.GetCoordinatorClient();
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-        var identity = ByteString.CopyFrom(wallet.IdentityPublicKey);
+        var client = reader.Coordinator();
+        var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
+        var identity = ByteString.CopyFrom(party);
         var transfers = new List<Transfer>();
         long offset = 0;
         long previousOffset = -1;
@@ -268,7 +309,7 @@ public static class BalanceService
         {
             var filter = new TransferFilter
             {
-                Network = wallet.Options.ProtoNetwork(),
+                Network = reader.Options.ProtoNetwork(),
                 Limit = TransferPageSize,
                 Offset = offset,
             };
@@ -297,16 +338,24 @@ public static class BalanceService
         return transfers;
     }
 
-    /// <summary>The wallet's AVAILABLE and RETURNED leaves on the coordinator.</summary>
-    internal static Task<IReadOnlyDictionary<string, TreeNode>> QueryAvailableNodesAsync(this SparkWallet wallet, CancellationToken ct)
+    internal static Task<IReadOnlyDictionary<string, TreeNode>> QueryLeafNodesAsync(this SparkWallet wallet, CancellationToken ct)
+    {
+            return QueryLeafNodesAsync(wallet.Reader, wallet.IdentityPublicKey, ct);
+    }
+
+    /// <summary>The AVAILABLE and RETURNED leaves of the wallet with identity <paramref name="owner"/>.</summary>
+    internal static Task<IReadOnlyDictionary<string, TreeNode>> QueryLeafNodesAsync(OperatorReader reader, byte[] owner, CancellationToken ct) =>
+        QueryAllNodesAsync(reader, LeafNodesRequest(reader.Options, owner), reader.Coordinator(), ct);
+
+    private static QueryNodesRequest LeafNodesRequest(SparkOptions options, byte[] owner)
     {
         var request = new QueryNodesRequest
         {
-            OwnerIdentityPubkey = ByteString.CopyFrom(wallet.IdentityPublicKey),
-            Network = wallet.Options.ProtoNetwork(),
+            OwnerIdentityPubkey = ByteString.CopyFrom(owner),
+            Network = options.ProtoNetwork(),
         };
         request.Statuses.Add(LeafStatuses);
-        return wallet.QueryAllNodesAsync(request, wallet.GetCoordinatorClient(), ct);
+        return request;
     }
 
     /// <summary>
@@ -317,8 +366,24 @@ public static class BalanceService
     /// unset); with <c>include_parents</c> the parents pad the pages, which costs at most one
     /// extra request.
     /// </summary>
-    internal static async Task<IReadOnlyDictionary<string, TreeNode>> QueryAllNodesAsync(
+    internal static Task<IReadOnlyDictionary<string, TreeNode>> QueryAllNodesAsync(
         this SparkWallet wallet,
+        QueryNodesRequest request,
+        SparkService.SparkServiceClient client,
+        CancellationToken ct) =>
+        QueryAllNodesAsync(wallet.Reader, request, client, ct);
+
+    /// <summary>Every page of the nodes <paramref name="request"/> selects, through <paramref name="client"/> with <paramref name="reader"/>'s session.</summary>
+    internal static Task<IReadOnlyDictionary<string, TreeNode>> QueryAllNodesAsync(
+        OperatorReader reader,
+        QueryNodesRequest request,
+        SparkService.SparkServiceClient client,
+        CancellationToken ct) =>
+        QueryAllNodesAsync(reader.HeadersAsync, request, client, ct);
+
+    /// <summary>Every page of the nodes <paramref name="request"/> selects, through <paramref name="client"/>, each page with the headers <paramref name="headersAsync"/> gives.</summary>
+    internal static async Task<IReadOnlyDictionary<string, TreeNode>> QueryAllNodesAsync(
+        Func<CancellationToken, Task<Grpc.Core.Metadata?>> headersAsync,
         QueryNodesRequest request,
         SparkService.SparkServiceClient client,
         CancellationToken ct)
@@ -329,7 +394,7 @@ public static class BalanceService
         page.Offset = 0;
         while (true)
         {
-            var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+            var headers = await headersAsync(ct).ConfigureAwait(false);
             var response = await client.query_nodesAsync(page, headers, cancellationToken: ct).ConfigureAwait(false);
             var countBefore = nodes.Count;
             foreach (var (id, node) in response.Nodes)
@@ -360,7 +425,7 @@ public static class BalanceService
     {
         ArgumentNullException.ThrowIfNull(wallet);
 
-        var nodes = await wallet.QueryAvailableNodesAsync(ct).ConfigureAwait(false);
+        var nodes = await wallet.QueryLeafNodesAsync(ct).ConfigureAwait(false);
         return nodes
             .Where(kv => kv.Value.Status is "AVAILABLE" or "RETURNED")
             .Select(kv => new SparkLeaf(

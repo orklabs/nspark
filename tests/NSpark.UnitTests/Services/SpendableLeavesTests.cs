@@ -139,6 +139,28 @@ public sealed class SpendableLeavesTests
     }
 
     [Test]
+    [CancelAfter(60_000)]
+    public async Task The_wallet_reads_its_returned_leaves_with_its_available_ones(CancellationToken ct)
+    {
+        var state = NSpark.UnitTests.TestSupport.FakeOperatorState.Accepting();
+        state.SetNodes(
+        [
+            Node("available", 1_000, "AVAILABLE", 2000),
+            Node("returned", 400, "RETURNED", 1800),
+            Node("locked", 300, "TRANSFER_LOCKED", 2000),
+        ]);
+
+        var (leaves, balance) = await NSpark.UnitTests.TestSupport.FakeOperator.RunAsync(
+            state, async wallet => (await wallet.GetLeavesAsync(ct), await wallet.GetBalanceAsync(ct)));
+
+        leaves.Select(l => (l.Id, l.Status)).Should().BeEquivalentTo([("available", "AVAILABLE"), ("returned", "RETURNED")]);
+        balance.SatsBalance.Available.Should().Be(1_000);
+        balance.SatsBalance.Returned.Should().Be(400);
+        balance.SatsBalance.Owned.Should().Be(1_400);
+        balance.SatsBalance.Locked.Should().Be(0);
+    }
+
+    [Test]
     public void TryExactSelection_never_picks_a_frozen_leaf()
     {
         var leaves = new List<SparkLeaf>

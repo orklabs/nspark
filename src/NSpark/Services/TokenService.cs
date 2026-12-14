@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using Google.Protobuf;
+using NSpark.Connection;
 using NSpark.Exceptions;
 using NSpark.Models;
 using NSpark.Proto;
@@ -39,13 +40,25 @@ public static class TokenService
     /// Aggregate the wallet's token holdings into one <see cref="TokenBalance"/>
     /// per token type, joining output sums with token metadata.
     /// </summary>
-    public static async Task<IReadOnlyList<TokenBalance>> GetTokenBalancesAsync(
+    public static Task<IReadOnlyList<TokenBalance>> GetTokenBalancesAsync(
         this SparkWallet wallet,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
+        return GetTokenBalancesAsync(wallet.Reader, wallet.IdentityPublicKey, tokenIdentifiers: null, ct);
+    }
 
-        var outputs = await FetchTokenOutputsAsync(wallet, tokenIdentifiers: null, ct).ConfigureAwait(false);
+    /// <summary>
+    /// The token balances of the wallet with identity <paramref name="owner"/>, of every token it
+    /// holds or of <paramref name="tokenIdentifiers"/> alone.
+    /// </summary>
+    internal static async Task<IReadOnlyList<TokenBalance>> GetTokenBalancesAsync(
+        OperatorReader reader,
+        byte[] owner,
+        IReadOnlyList<ByteString>? tokenIdentifiers,
+        CancellationToken ct)
+    {
+        var outputs = await FetchTokenOutputsAsync(reader, tokenIdentifiers, owner, ct).ConfigureAwait(false);
         if (outputs.Count == 0)
         {
             return Array.Empty<TokenBalance>();
@@ -68,7 +81,7 @@ public static class TokenService
             byToken[id] = existing;
         }
 
-        var metadataMap = await FetchTokenMetadataMapAsync(wallet, [.. byToken.Keys], ct).ConfigureAwait(false);
+        var metadataMap = await FetchTokenMetadataMapAsync(reader, [.. byToken.Keys], ct).ConfigureAwait(false);
 
         var balances = new List<TokenBalance>(byToken.Count);
         foreach (var (rawId, (owned, available)) in byToken)
@@ -778,20 +791,43 @@ public static class TokenService
 
     // ───────────────────────────────── Internal helpers ─────────────────────────────────
 
-    private static async Task<List<OutputWithPreviousTransactionData>> FetchTokenOutputsAsync(
+    /// <summary>Every token output of the wallet: <see cref="FetchTokenOutputsAsync(SparkWallet, IReadOnlyList{ByteString}?, byte[], CancellationToken)"/>.</summary>
+    private static Task<List<OutputWithPreviousTransactionData>> FetchTokenOutputsAsync(
         SparkWallet wallet,
         IReadOnlyList<ByteString>? tokenIdentifiers,
+        CancellationToken ct) =>
+        FetchTokenOutputsAsync(wallet, tokenIdentifiers, wallet.IdentityPublicKey, ct);
+
+    /// <summary>
+    /// Every token output <paramref name="owner"/> holds, a page at a time, while the coordinator
+    /// says another page follows. A coordinator that repeats a cursor is refused rather than
+    /// followed forever.
+    /// </summary>
+    /// <exception cref="SparkUntrustedResponseException">The coordinator repeated a page cursor.</exception>
+    internal static Task<List<OutputWithPreviousTransactionData>> FetchTokenOutputsAsync(
+        SparkWallet wallet,
+        IReadOnlyList<ByteString>? tokenIdentifiers,
+        byte[] owner,
+        CancellationToken ct) =>
+        FetchTokenOutputsAsync(wallet.Reader, tokenIdentifiers, owner, ct);
+
+    /// <summary>Every token output <paramref name="owner"/> holds, as <paramref name="reader"/> reads them.</summary>
+    /// <exception cref="SparkUntrustedResponseException">The coordinator repeated a page cursor.</exception>
+    internal static async Task<List<OutputWithPreviousTransactionData>> FetchTokenOutputsAsync(
+        OperatorReader reader,
+        IReadOnlyList<ByteString>? tokenIdentifiers,
+        byte[] owner,
         CancellationToken ct)
     {
-        var client = wallet.GetTokenClient(wallet.CoordinatorAddress);
-        var network = wallet.Options.ProtoNetwork();
+        var client = reader.TokenCoordinator();
+        var network = reader.Options.ProtoNetwork();
 
         var all = new List<OutputWithPreviousTransactionData>();
         var seenCursors = new HashSet<string>(StringComparer.Ordinal);
         string? cursor = null;
         while (true)
         {
-            var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+            var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
             var request = new QueryTokenOutputsRequest
             {
                 Network = network,
@@ -802,7 +838,7 @@ public static class TokenService
                     Cursor = cursor ?? string.Empty,
                 },
             };
-            request.OwnerPublicKeys.Add(ByteString.CopyFrom(wallet.IdentityPublicKey));
+            request.OwnerPublicKeys.Add(ByteString.CopyFrom(owner));
             if (tokenIdentifiers is not null)
             {
                 foreach (var id in tokenIdentifiers)
@@ -839,7 +875,7 @@ public static class TokenService
     /// anyone can send a wallet tokens of as many kinds as they like.
     /// </summary>
     private static async Task<Dictionary<ByteString, TokenMetadata>> FetchTokenMetadataMapAsync(
-        SparkWallet wallet,
+        OperatorReader reader,
         IReadOnlyList<ByteString> rawTokenIdentifiers,
         CancellationToken ct)
     {
@@ -849,17 +885,17 @@ public static class TokenService
             return result;
         }
 
-        var client = wallet.GetTokenClient(wallet.CoordinatorAddress);
+        var client = reader.TokenCoordinator();
         foreach (var batch in rawTokenIdentifiers.Chunk(TokenMetadataBatchSize))
         {
-            var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+            var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
             var request = new QueryTokenMetadataRequest();
             request.TokenIdentifiers.AddRange(batch);
             var response = await client.query_token_metadataAsync(
                 request, headers, cancellationToken: ct).ConfigureAwait(false);
             foreach (var meta in response.TokenMetadata)
             {
-                result[meta.TokenIdentifier] = ToModel(meta, wallet.Options.Network);
+                result[meta.TokenIdentifier] = ToModel(meta, reader.Network);
             }
         }
 

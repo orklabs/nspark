@@ -124,4 +124,114 @@ public class ReferenceFeatureIntegrationTests
             }
         }
     }
+
+    [Test]
+    [CancelAfter(120_000)]
+    public async Task The_wallets_static_deposit_outputs_are_listed_page_by_page_and_pay_its_static_addresses(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var addresses = (await wallet.QueryStaticDepositAddressesAsync(ct)).Select(a => a.Address).ToHashSet(StringComparer.Ordinal);
+
+        var utxos = new List<StaticDepositUtxo>();
+        string? cursor = null;
+        var pages = 0;
+        do
+        {
+            var page = await wallet.GetStaticDepositUtxosAsync(pageSize: 2, cursor: cursor, includePending: true, ct: ct);
+            utxos.AddRange(page.Utxos);
+            cursor = page.NextCursor;
+            pages++;
+        }
+        while (cursor is not null && pages < 50);
+
+        TestContext.Out.WriteLine($"{utxos.Count} output(s) in {pages} page(s); static addresses: {addresses.Count}");
+        foreach (var utxo in utxos)
+        {
+            TestContext.Out.WriteLine($"  {utxo}");
+        }
+
+        Assert.That(cursor, Is.Null, "the pages end");
+        Assert.That(utxos.Select(u => (u.Txid, u.Vout)), Is.Unique);
+        Assert.That(utxos.Select(u => u.Address), Is.All.Matches<string>(a => addresses.Contains(a)));
+        Assert.That(utxos.Select(u => u.Txid), Is.All.Matches<string>(t => t.Length == 64));
+    }
+
+    [Test]
+    [CancelAfter(180_000)]
+    public async Task A_public_reader_reads_a_wallet_as_the_wallet_reads_itself(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var reader = _client.CreateReadonlyClient();
+        var address = wallet.GetSparkAddress();
+        Assume.That((await wallet.GetWalletSettingsAsync(ct)).PrivateEnabled, Is.False, "wallet A must be public");
+
+        var own = await wallet.GetBalanceAsync(ct);
+        var read = await reader.GetSatsBalanceAsync(address, ct);
+        TestContext.Out.WriteLine($"own {own.SatsBalance}; read {read}");
+        Assert.That(read, Is.EqualTo(own.SatsBalance));
+        Assert.That(await reader.GetAvailableBalanceAsync(address, ct), Is.EqualTo(own.SatsBalance.Available + own.SatsBalance.Frozen));
+
+        var tokens = await reader.GetTokenBalancesAsync(address, ct: ct);
+        Assert.That(
+            tokens.Select(t => (t.TokenMetadata.TokenIdentifier, t.OwnedBalance, t.AvailableToSendBalance)).OrderBy(t => t.TokenIdentifier),
+            Is.EqualTo(own.TokenBalances.Select(t => (t.TokenMetadata.TokenIdentifier, t.OwnedBalance, t.AvailableToSendBalance)).OrderBy(t => t.TokenIdentifier)));
+
+        Assert.That(
+            (await reader.GetStaticDepositAddressesAsync(address, ct)).Select(d => d.Address),
+            Is.EqualTo((await wallet.QueryStaticDepositAddressesAsync(ct)).Select(d => d.Address)));
+        Assert.That(
+            (await reader.GetUnusedDepositAddressesAsync(address, limit: 0, ct: ct)).Select(d => d.Address),
+            Is.EquivalentTo((await wallet.QueryUnusedDepositAddressesAsync(limit: 0, ct: ct)).Select(d => d.Address)));
+
+        var ownTransfers = await wallet.GetTransfersAsync(limit: 5, ct: ct);
+        var readTransfers = await reader.GetTransfersAsync(address, limit: 5, ct: ct);
+        TestContext.Out.WriteLine($"transfers: {string.Join(", ", readTransfers.Transfers.Select(t => t.Id[..8]))}");
+        Assert.That(readTransfers.Transfers, Is.EqualTo(ownTransfers.Transfers));
+        var byId = await reader.GetTransfersByIdsAsync(readTransfers.Transfers.Select(t => t.Id).Reverse(), address, ct);
+        Assert.That(byId.Select(t => t.Id), Is.EqualTo(readTransfers.Transfers.Select(t => t.Id).Reverse()));
+        Assert.That(byId.Select(t => t.ValueSentByWalletSats + t.ValueReceivedByWalletSats), Is.EqualTo(readTransfers.Transfers.Select(t => t.ValueSentByWalletSats + t.ValueReceivedByWalletSats).Reverse()));
+        Assert.That(reader.ViewerIdentityPublicKeyHex, Is.Null);
+    }
+
+    [Test]
+    [CancelAfter(180_000)]
+    public async Task A_private_wallets_data_shows_to_its_viewer_and_owner_and_to_no_one_else(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA, account: IdleAccount);
+        var staticAddress = (await wallet.GetStaticDepositAddressAsync(ct)).Address;
+        var viewerHex = _client.DeriveIdentityPublicKeyHex(TestSecrets.MnemonicB, account: IdleAccount);
+        var before = await wallet.GetWalletSettingsAsync(ct);
+        var address = wallet.GetSparkAddress();
+        var publicReader = _client.CreateReadonlyClient();
+        Assert.That((await publicReader.GetStaticDepositAddressesAsync(address, ct)).Select(d => d.Address), Does.Contain(staticAddress), "a public wallet shows anyone");
+
+        try
+        {
+            await wallet.SetViewerIdentityPublicKeyAsync(viewerHex, ct);
+            await wallet.SetPrivacyEnabledAsync(true, ct);
+            var viewer = await _client.CreateReadonlyClientAsync(TestSecrets.MnemonicB, account: IdleAccount);
+            var owner = await _client.CreateReadonlyClientAsync(TestSecrets.MnemonicA, account: IdleAccount);
+            var stranger = await _client.CreateReadonlyClientAsync(TestSecrets.MnemonicC, account: IdleAccount);
+            Assert.That(viewer.ViewerIdentityPublicKeyHex, Is.EqualTo(viewerHex));
+
+            foreach (var (name, reader, sees) in new[] { ("public", publicReader, false), ("stranger", stranger, false), ("viewer", viewer, true), ("owner", owner, true) })
+            {
+                var seen = (await reader.GetStaticDepositAddressesAsync(address, ct)).Select(d => d.Address).ToList();
+                TestContext.Out.WriteLine($"{name}: {(seen.Count == 0 ? "nothing" : string.Join(", ", seen))}");
+                Assert.That(seen.Contains(staticAddress), Is.EqualTo(sees), name);
+            }
+        }
+        finally
+        {
+            await wallet.SetPrivacyEnabledAsync(before.PrivateEnabled, CancellationToken.None);
+            if (before.ViewerIdentityPublicKeyHex is { } original)
+            {
+                await wallet.SetViewerIdentityPublicKeyAsync(original, CancellationToken.None);
+            }
+            else
+            {
+                await wallet.ClearViewerIdentityPublicKeyAsync(CancellationToken.None);
+            }
+        }
+    }
 }

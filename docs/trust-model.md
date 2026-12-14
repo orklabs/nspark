@@ -94,6 +94,7 @@ Lightspark's key by mistake — those operations throw before any leaf moves.
 | **Mnemonic theft from disk / env** | NSpark accepts a `string mnemonic`. Loading it from a sealed secret store and avoiding string interning is the consumer's responsibility. For high-assurance setups, implement `ISparkSigner` directly against a hardware wallet or HSM and never let the mnemonic enter NSpark. |
 | **Compromised user-supplied signer** | A faulty/malicious `ISparkSigner` implementation can produce invalid signatures or leak private keys. Audit any custom signer carefully. |
 | **Colluding majority of SOs** | Out of scope. Choose operators you trust collectively. |
+| **Anyone reading a public wallet** | The operators answer reads about a public wallet (balance, transfers, deposit addresses, tokens) with no sign-in at all. Turn privacy on (`SetPrivacyEnabledAsync`) before publishing a Spark address you don't want watched; token activity stays public even then. See [`read-only-access.md`](read-only-access.md). |
 | **Quantum-capable adversary** | The protocol uses secp256k1; whole-network upgrade required. |
 | **Side-channel attacks on the signing host** | Out of scope. Use HSMs for high-value workloads. |
 | **Pre-image leakage via logs** | Mitigated by `Sensitive<T>` and the redaction conventions in `docs/logging.md`. Custom loggers that ignore those conventions can still leak — review your logger configuration. |

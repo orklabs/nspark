@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using Google.Protobuf;
+using NSpark.Connection;
 using NSpark.Exceptions;
 using NSpark.Models;
 using NSpark.Proto;
@@ -623,13 +624,23 @@ public static class TransferService
 
     internal static async Task<Transfer?> TryQueryTransferByIdAsync(this SparkWallet wallet, string transferId, CancellationToken ct)
     {
-        var client = wallet.GetCoordinatorClient();
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-        var request = new QueryTransfersByIdRequest { Network = wallet.Options.ProtoNetwork() };
-        request.TransferIds.Add(transferId.Trim().ToLowerInvariant());
+        var found = await QueryTransfersByIdAsync(wallet.Reader, [transferId], ct).ConfigureAwait(false);
+        return found.FirstOrDefault(t => string.Equals(t.Id, transferId.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
 
-        var response = await client.query_transfers_by_idAsync(request, headers, cancellationToken: ct).ConfigureAwait(false);
-        return response.Transfers.FirstOrDefault(t => string.Equals(t.Id, transferId.Trim(), StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// The transfers with <paramref name="transferIds"/> the operators know, as
+    /// <paramref name="reader"/> reads them (<c>query_transfers_by_id</c>).
+    /// </summary>
+    internal static async Task<IReadOnlyList<Transfer>> QueryTransfersByIdAsync(
+        OperatorReader reader, IReadOnlyList<string> transferIds, CancellationToken ct)
+    {
+        var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
+        var request = new QueryTransfersByIdRequest { Network = reader.Options.ProtoNetwork() };
+        request.TransferIds.AddRange(transferIds.Select(id => id.Trim().ToLowerInvariant()));
+
+        var response = await reader.Coordinator().query_transfers_by_idAsync(request, headers, cancellationToken: ct).ConfigureAwait(false);
+        return response.Transfers;
     }
 
     /// <summary>
@@ -659,13 +670,29 @@ public static class TransferService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        var coordinatorClient = wallet.GetCoordinatorClient();
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+        return await QueryTransferPageAsync(wallet.Reader, wallet.IdentityPublicKey, limit, offset, createdAfter, createdBefore, direction, ct)
+            .ConfigureAwait(false);
+    }
 
-        var identity = ByteString.CopyFrom(wallet.IdentityPublicKey);
+    /// <summary>
+    /// A page of the listed transfers of the wallet with identity <paramref name="party"/>, as
+    /// <paramref name="reader"/> reads them.
+    /// </summary>
+    internal static async Task<TransferPage> QueryTransferPageAsync(
+        OperatorReader reader,
+        byte[] party,
+        int limit,
+        long offset,
+        DateTimeOffset? createdAfter,
+        DateTimeOffset? createdBefore,
+        TransferDirection direction,
+        CancellationToken ct)
+    {
+        var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
+        var identity = ByteString.CopyFrom(party);
         var filter = new TransferFilter
         {
-            Network = wallet.Options.ProtoNetwork(),
+            Network = reader.Options.ProtoNetwork(),
             Limit = limit,
             Offset = offset,
         };
@@ -692,10 +719,10 @@ public static class TransferService
             filter.CreatedBefore = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(createdBefore.Value);
         }
 
-        var response = await coordinatorClient.query_all_transfersAsync(
+        var response = await reader.Coordinator().query_all_transfersAsync(
             filter, headers, cancellationToken: ct).ConfigureAwait(false);
 
-        var transfers = response.Transfers.Select(t => TransferMapping.ToModel(t, wallet.IdentityPublicKey)).ToList();
+        var transfers = response.Transfers.Select(t => TransferMapping.ToModel(t, party)).ToList();
         return new TransferPage(transfers, response.Offset);
     }
 

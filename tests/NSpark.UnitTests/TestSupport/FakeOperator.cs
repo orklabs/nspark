@@ -82,6 +82,7 @@ internal sealed class FakeOperatorState
     private List<TreeNode> _nodes = [];
     private List<(DepositAddressQueryResult Address, bool Used)> _singleUseAddresses = [];
     private int _challengesIssued;
+    private readonly List<byte[]> _challengedKeys = [];
 
     public FakeOperatorState(Func<string, bool> rejects, Rejection rejection = Rejection.BeforeHeaders, Address? depositAddress = null)
     {
@@ -164,6 +165,12 @@ internal sealed class FakeOperatorState
     public DateTimeOffset Now => DateTimeOffset.UtcNow + ClockOffset;
 
     public int ChallengesIssued => Volatile.Read(ref _challengesIssued);
+
+    /// <summary>Whether a call without a session token is answered, as the operators answer public reads.</summary>
+    public bool AdmitsAnonymous { get; set; }
+
+    /// <summary>The identity key of each challenge asked for, in order.</summary>
+    public IReadOnlyList<byte[]> ChallengedKeys => Snapshot(_challengedKeys);
 
     /// <summary>Session tokens handed out by <c>verify_challenge</c>, in order.</summary>
     public IReadOnlyList<string> IssuedTokens => Snapshot(_issuedTokens);
@@ -300,7 +307,14 @@ internal sealed class FakeOperatorState
         }
     }
 
-    internal void IssueChallenge() => Interlocked.Increment(ref _challengesIssued);
+    internal void IssueChallenge(byte[] publicKey)
+    {
+        Interlocked.Increment(ref _challengesIssued);
+        lock (_gate)
+        {
+            _challengedKeys.Add(publicKey);
+        }
+    }
 
     internal Status? NextVerifyFailure()
     {
@@ -345,7 +359,7 @@ internal sealed class FakeOperatorState
         }
 
         var token = authorization.StartsWith("Bearer ", StringComparison.Ordinal) ? authorization[7..] : authorization;
-        return token.Length > 0 && !_rejects(token);
+        return token.Length > 0 ? !_rejects(token) : AdmitsAnonymous;
     }
 
     /// <summary>The page the operators return: every node without a limit, else at most 100 from <c>offset</c>.</summary>
@@ -577,7 +591,7 @@ internal sealed class FakeOperatorHandler : HttpMessageHandler
 
         if (service == "spark_authn.SparkAuthnService")
         {
-            return await AuthnAsync(method, cancellationToken);
+            return await AuthnAsync(method, payload, cancellationToken);
         }
 
         if (!_state.Admit(method, Header(request, "authorization") ?? string.Empty))
@@ -611,12 +625,12 @@ internal sealed class FakeOperatorHandler : HttpMessageHandler
         };
     }
 
-    private async Task<HttpResponseMessage> AuthnAsync(string method, CancellationToken ct)
+    private async Task<HttpResponseMessage> AuthnAsync(string method, byte[] payload, CancellationToken ct)
     {
         switch (method)
         {
             case "get_challenge":
-                _state.IssueChallenge();
+                _state.IssueChallenge(GetChallengeRequest.Parser.ParseFrom(payload).PublicKey.ToByteArray());
                 return Ok(new GetChallengeResponse
                 {
                     ProtectedChallenge = new ProtectedChallenge

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Google.Protobuf;
 using NSpark.Bitcoin;
+using NSpark.Connection;
 using NSpark.Exceptions;
 using NSpark.GraphQL;
 using NSpark.Models;
@@ -207,19 +208,24 @@ public static class DepositService
     }
 
     /// <summary>Query all static deposit addresses of this wallet.</summary>
-    public static async Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
+    public static Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
         this SparkWallet wallet,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        var client = wallet.GetCoordinatorClient();
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+        return QueryStaticDepositAddressesAsync(wallet.Reader, wallet.IdentityPublicKey, ct);
+    }
 
-        var response = await client.query_static_deposit_addressesAsync(
+    /// <summary>The static deposit addresses of the wallet with identity <paramref name="owner"/>.</summary>
+    internal static async Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
+        OperatorReader reader, byte[] owner, CancellationToken ct)
+    {
+        var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
+        var response = await reader.Coordinator().query_static_deposit_addressesAsync(
             new QueryStaticDepositAddressesRequest
             {
-                IdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
-                Network = wallet.Options.ProtoNetwork(),
+                IdentityPublicKey = ByteString.CopyFrom(owner),
+                Network = reader.Options.ProtoNetwork(),
                 HashVariant = HashVariant.V2,
             },
             headers,
@@ -380,7 +386,14 @@ public static class DepositService
         ArgumentNullException.ThrowIfNull(wallet);
         ArgumentOutOfRangeException.ThrowIfNegative(limit);
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
-        var response = await wallet.QueryUnusedDepositAddressesPageAsync(limit, offset, ct).ConfigureAwait(false);
+        return await QueryUnusedDepositAddressesAsync(wallet.Reader, wallet.IdentityPublicKey, limit, offset, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A page of the unused deposit addresses of the wallet with identity <paramref name="owner"/>.</summary>
+    internal static async Task<IReadOnlyList<UnusedDepositAddress>> QueryUnusedDepositAddressesAsync(
+        OperatorReader reader, byte[] owner, int limit, int offset, CancellationToken ct)
+    {
+        var response = await QueryUnusedDepositAddressesPageAsync(reader, owner, limit, offset, ct).ConfigureAwait(false);
         return response.DepositAddresses
             .Select(d => new UnusedDepositAddress(
                 Address: d.DepositAddress,
@@ -391,18 +404,18 @@ public static class DepositService
     }
 
     private static async Task<QueryUnusedDepositAddressesResponse> QueryUnusedDepositAddressesPageAsync(
-        this SparkWallet wallet,
+        OperatorReader reader,
+        byte[] owner,
         int limit,
         int offset,
         CancellationToken ct)
     {
-        var client = wallet.GetCoordinatorClient();
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-        return await client.query_unused_deposit_addressesAsync(
+        var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
+        return await reader.Coordinator().query_unused_deposit_addressesAsync(
             new QueryUnusedDepositAddressesRequest
             {
-                IdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
-                Network = wallet.Options.ProtoNetwork(),
+                IdentityPublicKey = ByteString.CopyFrom(owner),
+                Network = reader.Options.ProtoNetwork(),
                 Limit = limit,
                 Offset = offset,
             },
@@ -418,7 +431,7 @@ public static class DepositService
         this SparkWallet wallet,
         CancellationToken ct)
     {
-        var response = await wallet.QueryUnusedDepositAddressesPageAsync(limit: 0, offset: 0, ct).ConfigureAwait(false);
+        var response = await QueryUnusedDepositAddressesPageAsync(wallet.Reader, wallet.IdentityPublicKey, limit: 0, offset: 0, ct).ConfigureAwait(false);
         return response.DepositAddresses;
     }
 
@@ -433,14 +446,19 @@ public static class DepositService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        var client = wallet.GetCoordinatorClient();
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+        return await GetUtxosForDepositAddressAsync(wallet.Reader, address, excludeClaimed, ct).ConfigureAwait(false);
+    }
 
-        var response = await client.get_utxos_for_addressAsync(
+    /// <summary>The outputs paid to <paramref name="address"/>, as <paramref name="reader"/> reads them.</summary>
+    internal static async Task<IReadOnlyList<DepositUtxo>> GetUtxosForDepositAddressAsync(
+        OperatorReader reader, string address, bool excludeClaimed, CancellationToken ct)
+    {
+        var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
+        var response = await reader.Coordinator().get_utxos_for_addressAsync(
             new GetUtxosForAddressRequest
             {
                 Address = address,
-                Network = wallet.Options.ProtoNetwork(),
+                Network = reader.Options.ProtoNetwork(),
                 ExcludeClaimed = excludeClaimed,
             },
             headers,
@@ -449,6 +467,86 @@ public static class DepositService
         return response.Utxos
             .Select(u => new DepositUtxo(Txid: Convert.ToHexString(u.Txid.Span).ToLowerInvariant(), Vout: u.Vout))
             .ToList();
+    }
+
+    /// <summary>Most outputs the coordinator returns in one page of <see cref="GetStaticDepositUtxosAsync(SparkWallet, string, int, string, bool, bool, CancellationToken)"/>.</summary>
+    public const int MaxStaticDepositUtxoPageSize = 1000;
+
+    /// <summary>
+    /// The outputs paid to an identity's static deposit addresses, a page at a time — the
+    /// reference SDK's <c>getUtxosForIdentity</c>. Without <paramref name="identityPublicKeyHex"/>
+    /// they are this wallet's.
+    /// </summary>
+    /// <param name="wallet">The wallet that asks.</param>
+    /// <param name="identityPublicKeyHex">The identity whose outputs to list; this wallet's when null.</param>
+    /// <param name="pageSize">Outputs per page, 1 to <see cref="MaxStaticDepositUtxoPageSize"/>.</param>
+    /// <param name="cursor">A previous page's <see cref="StaticDepositUtxoPage.NextCursor"/>; the first page when null.</param>
+    /// <param name="excludeClaimed">Leave out outputs already claimed.</param>
+    /// <param name="includePending">Include outputs not yet confirmed.</param>
+    /// <param name="ct">Cancels the request.</param>
+    public static async Task<StaticDepositUtxoPage> GetStaticDepositUtxosAsync(
+        this SparkWallet wallet,
+        string? identityPublicKeyHex = null,
+        int pageSize = 50,
+        string? cursor = null,
+        bool excludeClaimed = false,
+        bool includePending = false,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaxStaticDepositUtxoPageSize);
+        var identity = identityPublicKeyHex is null
+            ? wallet.IdentityPublicKey
+            : PublicKeys.ParseCompressedHex(identityPublicKeyHex, nameof(identityPublicKeyHex));
+        return await GetStaticDepositUtxosAsync(wallet.Reader, identity, pageSize, cursor, excludeClaimed, includePending, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A page of the outputs paid to the static deposit addresses of <paramref name="identity"/>.</summary>
+    internal static async Task<StaticDepositUtxoPage> GetStaticDepositUtxosAsync(
+        OperatorReader reader,
+        byte[] identity,
+        int pageSize,
+        string? cursor,
+        bool excludeClaimed,
+        bool includePending,
+        CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaxStaticDepositUtxoPageSize);
+        var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
+        var response = await reader.Coordinator().get_utxos_for_identityAsync(
+            new GetUtxosForIdentityRequest
+            {
+                IdentityPublicKey = ByteString.CopyFrom(identity),
+                Network = reader.Options.ProtoNetwork(),
+                ExcludeClaimed = excludeClaimed,
+                IncludePending = includePending,
+                Page = new PageRequest { PageSize = (uint)pageSize, Cursor = cursor ?? string.Empty, Direction = Direction.Next },
+            },
+            headers,
+            cancellationToken: ct).ConfigureAwait(false);
+
+        var utxos = response.Utxos
+            .Select(u => u.Utxo is { } utxo
+                ? new StaticDepositUtxo(
+                    u.Address,
+                    Convert.ToHexString(utxo.Txid.Span).ToLowerInvariant(),
+                    utxo.Vout,
+                    u.IsConfirmed,
+                    TransferMapping.ReportedSats(u.AmountSats))
+                : throw new SparkUntrustedResponseException(
+                    "deposit.utxos", "The coordinator listed an output without its transaction."))
+            .ToList();
+        var hasNext = response.Page?.HasNextPage ?? false;
+        var next = response.Page?.NextCursor;
+        if (hasNext && string.IsNullOrEmpty(next))
+        {
+            throw new SparkUntrustedResponseException(
+                "deposit.utxos", "The coordinator said another page follows but gave no cursor for it.");
+        }
+
+        return new StaticDepositUtxoPage(utxos, hasNext, hasNext ? next : null);
     }
 
     /// <summary>

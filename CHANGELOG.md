@@ -65,6 +65,14 @@ operator stand-in and, where no funds move, against mainnet:
   access to a private wallet, and `ClearViewerIdentityPublicKeyAsync` takes it back.
   `WalletSettings.ViewerIdentityPublicKeyHex` reports the grant.
   `SparkConnection.DeriveIdentityPublicKeyHex(mnemonic)` derives the key to grant.
+- **Read-only client.** `SparkReadonlyClient` reads a wallet by its Spark address, without its
+  seed.
+  - `SparkConnection.CreateReadonlyClient()` reads public data and does not sign in.
+  - `CreateReadonlyClientAsync(mnemonic)` and `CreateReadonlyClientAsync(signer)` sign in as a
+    viewer. They can also read the private wallets that granted that key.
+  - It reads the sats balance, transfers (paged, by id, and pending), deposit addresses and
+    their UTXOs, static deposit UTXOs, Spark invoices, token balances and token history.
+  - The wallet's own reads now share this code.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key

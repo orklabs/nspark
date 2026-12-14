@@ -43,6 +43,7 @@ public sealed class SparkWallet
         _sspClient = sspClient;
         _identityPublicKey = identityPublicKey;
         _depositPublicKey = depositPublicKey;
+        Reader = new OperatorReader(client, this);
     }
 
     internal SparkConnection Client => _client;
@@ -51,6 +52,9 @@ public sealed class SparkWallet
     internal GrpcConnectionPool Pool => _client.Pool;
     internal SparkAuthenticator Authenticator => _client.Authenticator;
     internal SparkOptions Options => _client.Options;
+
+    /// <summary>The coordinator as this wallet reads it: through its own session.</summary>
+    internal OperatorReader Reader { get; }
 
     /// <summary>The operators' clock, as estimated from their answers.</summary>
     internal ServerTimeSync Clock => _client.TimeSync;

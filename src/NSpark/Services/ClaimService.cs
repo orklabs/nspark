@@ -1,5 +1,6 @@
 using Google.Protobuf;
 using Grpc.Core;
+using NSpark.Connection;
 using NSpark.Models;
 using NSpark.Proto;
 
@@ -68,22 +69,30 @@ public static class ClaimService
     /// Pending transfers where this wallet is the receiver, one page. <paramref name="limit"/> 0
     /// asks for the server's largest page (100).
     /// </summary>
-    internal static async Task<IReadOnlyList<Transfer>> QueryPendingTransfersAsync(
+    internal static Task<IReadOnlyList<Transfer>> QueryPendingTransfersAsync(
         this SparkWallet wallet,
+        int limit,
+        int offset,
+        CancellationToken ct) =>
+        QueryPendingTransfersAsync(wallet.Reader, wallet.IdentityPublicKey, limit, offset, ct);
+
+    /// <summary>One page of the pending transfers to the wallet with identity <paramref name="receiver"/>.</summary>
+    internal static async Task<IReadOnlyList<Transfer>> QueryPendingTransfersAsync(
+        OperatorReader reader,
+        byte[] receiver,
         int limit,
         int offset,
         CancellationToken ct)
     {
-        var client = wallet.GetCoordinatorClient();
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+        var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
         var filter = new TransferFilter
         {
-            ReceiverIdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
-            Network = wallet.Options.ProtoNetwork(),
+            ReceiverIdentityPublicKey = ByteString.CopyFrom(receiver),
+            Network = reader.Options.ProtoNetwork(),
             Limit = limit,
             Offset = offset,
         };
-        var response = await client.query_pending_transfersAsync(filter, headers, cancellationToken: ct).ConfigureAwait(false);
+        var response = await reader.Coordinator().query_pending_transfersAsync(filter, headers, cancellationToken: ct).ConfigureAwait(false);
         return response.Transfers;
     }
 

@@ -193,6 +193,14 @@ Yes, that's two claim steps for a static deposit:
 This mirrors how Lightning receives work (the SSP creates a pending
 transfer, you claim).
 
+### Listing static deposit UTXOs
+
+`GetStaticDepositUtxosAsync` pages through the UTXOs paid to an identity's static deposit
+addresses. It lists this wallet's by default, or another identity's if you pass its key. Pass
+`excludeClaimed` to leave out claimed UTXOs, and `includePending` to include unconfirmed ones.
+This is the reference SDK's `getUtxosForIdentity`. A `SparkReadonlyClient` reads the same
+list by Spark address.
+
 ### Refunding a static deposit
 
 If you change your mind before claiming, you can refund the UTXO back
