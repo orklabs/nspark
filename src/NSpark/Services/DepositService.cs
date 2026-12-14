@@ -693,7 +693,7 @@ public static class DepositService
     /// </summary>
     /// <param name="wallet">The Spark wallet.</param>
     /// <param name="depositTransactionId">The deposit's on-chain transaction id (display-order hex, any case).</param>
-    /// <param name="destinationAddress">Bitcoin address on the wallet's network to send the refund to.</param>
+    /// <param name="destinationAddress">Bitcoin script address on the wallet's network to send the refund to; a silent payment address is refused.</param>
     /// <param name="satsPerVbyte">Fee rate, 1 to 150 sat/vbyte.</param>
     /// <param name="outputIndex">The output index; by default the output that pays this wallet's static deposit address.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -706,6 +706,7 @@ public static class DepositService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
+        SilentPayments.RefuseFor(destinationAddress, "deposit.static.refund", "static deposit refunds");
         if (satsPerVbyte > 150)
         {
             throw new ArgumentException("Fee rate must be <= 150 sat/vbyte.", nameof(satsPerVbyte));

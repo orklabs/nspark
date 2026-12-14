@@ -159,6 +159,14 @@ operator stand-in and, where no funds move, against mainnet:
     unused single-use addresses.
   - `GetStaticDepositUtxosAsync(identityPublicKeyHex, …)` lists static deposit UTXOs by
     identity, in pages.
+- **Withdrawals to silent-payment addresses (BIP-352).** `WithdrawAsync`, `WithdrawAllAsync`
+  and their fee quotes accept `sp1q…` addresses (`sprt1q…` on regtest). Before anything is
+  signed, NSpark checks the SSP's proof:
+  - the DLEQ proof (BIP-374) of the shared secret;
+  - that output 0 pays the key BIP-352 derives from it;
+  - that it pays at least the amount less the fee.
+
+  Static deposit refunds refuse these addresses.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,

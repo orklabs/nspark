@@ -3,8 +3,8 @@
 Withdraw Spark sats back to a Bitcoin L1 address via a **cooperative
 exit** brokered by the SSP. The wallet:
 
-1. Validates the destination (P2PKH, P2SH, P2WPKH, P2WSH, or P2TR on the
-   wallet's network) before anything moves.
+1. Validates the destination (P2PKH, P2SH, P2WPKH, P2WSH, P2TR, or a
+   silent-payment address on the wallet's network) before anything moves.
 2. Selects spendable leaves that sum to exactly the amount (swapping with
    the SSP first if no exact combination exists).
 3. Quotes the SSP's fee for those leaves and bounds it.
@@ -82,6 +82,29 @@ the exit txid confirms, but only the client knows what that transaction was
 supposed to pay. This mirrors the reference SDK's
 `validateCoopExitPayoutTransaction` and
 `validateConnectorTxBindsToCoopExitTxid`.
+
+## Silent-payment addresses (BIP-352)
+
+`WithdrawAsync`, `WithdrawAllAsync`, `QuoteWithdrawAllAsync` and `GetFeeQuoteAsync` accept a
+silent-payment address: `sp1q…` on mainnet, `sprt1q…` on regtest. As in the reference SDK
+since 0.14.0, the SSP derives the output from the address and the exit transaction's own
+inputs, so every payment lands at a fresh key that only the address's owner can find. The
+address itself never appears on chain.
+
+When the address is a silent-payment one, NSpark also asks the SSP for its proof. On top of
+the checks above, it verifies the proof before anything is signed:
+
+- every exit input is an unsigned P2WPKH spend whose public key matches the output it spends,
+  and whose parent transaction hashes to the input's txid;
+- the DLEQ proof (BIP-374) shows that the shared secret is the ECDH of the inputs' keys with
+  the address's scan key;
+- output 0 pays the key BIP-352 derives from that secret and the spend key;
+- output 0 pays at least `amountSats - feeCap`.
+
+These checks are tested against the official BIP-374 and BIP-352 test vectors. Three kinds of
+address are refused before anything moves, with `SparkConfigurationException`: a malformed
+address, one for another network (including `tsp`), and one of a version other than 0. Static
+deposit refunds do not support silent-payment addresses.
 
 ## What happens behind the scenes
 

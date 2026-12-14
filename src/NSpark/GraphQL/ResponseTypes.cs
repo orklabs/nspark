@@ -77,7 +77,21 @@ internal sealed record CoopExitRequestData(
     [property: JsonPropertyName("raw_connector_transaction")] string RawConnectorTransaction,
     [property: JsonPropertyName("raw_coop_exit_transaction")] string? RawCoopExitTransaction,
     [property: JsonPropertyName("coop_exit_txid")] string CoopExitTxid,
-    [property: JsonPropertyName("status")] string Status);
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("silent_payment_proof")] SilentPaymentProofData? SilentPaymentProof = null);
+
+/// <summary>
+/// The SSP's evidence that a cooperative exit pays a BIP-352 silent payment address. The input
+/// lists are parallel and list every transaction input, in order.
+/// </summary>
+internal sealed record SilentPaymentProofData(
+    [property: JsonPropertyName("output_index")] int? OutputIndex,
+    [property: JsonPropertyName("input_public_keys")] IReadOnlyList<string?>? InputPublicKeys,
+    [property: JsonPropertyName("input_outpoints")] IReadOnlyList<string?>? InputOutpoints,
+    [property: JsonPropertyName("input_prevout_scripts")] IReadOnlyList<string?>? InputPrevoutScripts,
+    [property: JsonPropertyName("input_prevout_transactions")] IReadOnlyList<string?>? InputPrevoutTransactions,
+    [property: JsonPropertyName("ecdh_share")] string? EcdhShare,
+    [property: JsonPropertyName("dleq_proof")] string? DleqProof);
 
 // complete_coop_exit response chain
 internal sealed record CompleteCoopExitResponse(

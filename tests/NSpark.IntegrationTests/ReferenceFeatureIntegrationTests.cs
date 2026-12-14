@@ -805,6 +805,36 @@ public class ReferenceFeatureIntegrationTests
     }
 
     /// <summary>
+    /// Withdraws from wallet A to a silent payment address of the tester's own on-chain wallet,
+    /// checking the SSP's proof that the exit pays it. Opt-in
+    /// (<c>NSPARK_TEST_SILENT_PAYMENT_ADDRESS=sp1q…</c>, optionally
+    /// <c>NSPARK_TEST_SILENT_PAYMENT_SATS</c>, default 10,000): the sats leave Spark for that
+    /// address, less the SSP's fee.
+    /// </summary>
+    [Test, Explicit("Opt-in: NSPARK_TEST_SILENT_PAYMENT_ADDRESS=sp1q…; withdraws on-chain from wallet A, and the SSP charges a fee")]
+    [CancelAfter(900_000)]
+    public async Task A_withdrawal_to_a_silent_payment_address_pays_the_key_the_SSPs_proof_derives(CancellationToken ct)
+    {
+        var address = TestSecrets.TryGet("NSPARK_TEST_SILENT_PAYMENT_ADDRESS");
+        if (string.IsNullOrWhiteSpace(address))
+        {
+            Assert.Inconclusive("Set NSPARK_TEST_SILENT_PAYMENT_ADDRESS to a silent payment address of your own wallet.");
+            return;
+        }
+
+        var amount = long.TryParse(TestSecrets.TryGet("NSPARK_TEST_SILENT_PAYMENT_SATS"), out var sats) ? sats : 10_000;
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        await wallet.ClaimPendingTransfersAsync(ct);
+        var before = (await wallet.GetBalanceAsync(ct)).SatsBalance.Owned;
+
+        var txid = await wallet.WithdrawAsync(address, amount, ct: ct);
+        var after = (await wallet.GetBalanceAsync(ct)).SatsBalance.Owned;
+        TestContext.Out.WriteLine($"withdrew {amount} sats to {address[..12]}… in {txid}; owned {before} -> {after}");
+        Assert.That(txid, Has.Length.EqualTo(64));
+        Assert.That(after, Is.EqualTo(before - amount));
+    }
+
+    /// <summary>
     /// Claims a deposit to a test wallet's static deposit address under the SSP's instant plan
     /// that waits the fewest confirmations: before the deposit confirms, when the SSP offers it.
     /// Opt-in (<c>NSPARK_TEST_INSTANT_DEPOSIT=A|B</c>): it needs an on-chain deposit to that
@@ -992,6 +1022,31 @@ public class ReferenceFeatureIntegrationTests
 
         await receiver.SendAsync(sender.GetSparkAddress(), amount, transferId: null, ct);
         await sender.ClaimPendingTransfersAsync(ct);
+    }
+
+    [Test]
+    [CancelAfter(120_000)]
+    public async Task A_withdrawal_to_a_silent_payment_address_is_quoted_and_one_for_another_network_is_not(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var leaves = await wallet.GetSpendableLeavesAsync(ct);
+        if (leaves.Count == 0)
+        {
+            Assert.Inconclusive("Wallet A holds no spendable leaf to quote.");
+            return;
+        }
+
+        var leaf = leaves.OrderByDescending(l => l.ValueSats).First();
+        var payload = new NBitcoin.Key().PubKey.ToBytes().Concat(new NBitcoin.Key().PubKey.ToBytes()).ToArray();
+        string Address(string prefix) => Bech32mHelper.EncodeWords(prefix, [0, .. Bech32mHelper.ConvertBits(payload, 8, 5, pad: true)!], Bech32Variant.Bech32m);
+
+        var script = new NBitcoin.Key().PubKey.GetAddress(NBitcoin.ScriptPubKeyType.TaprootBIP86, NBitcoin.Network.Main).ToString();
+        var toScript = await wallet.GetFeeQuoteAsync([leaf.Id], script, ct);
+        var toSilentPayment = await wallet.GetFeeQuoteAsync([leaf.Id], Address("sp"), ct);
+        TestContext.Out.WriteLine($"a {leaf.ValueSats}-sat leaf: {toScript.FeeSats} sats to a P2TR address, {toSilentPayment.FeeSats} sats to a silent payment address");
+        Assert.That(toSilentPayment.FeeSats, Is.GreaterThan(0));
+
+        Assert.ThrowsAsync<SparkConfigurationException>(() => wallet.GetFeeQuoteAsync([leaf.Id], Address("sprt"), ct));
     }
 
     /// <summary>NSPK, the test token wallet A issued.</summary>

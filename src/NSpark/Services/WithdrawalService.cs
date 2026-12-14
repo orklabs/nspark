@@ -27,6 +27,10 @@ public static class WithdrawalService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
+
+        // A silent payment address is quoted like any other, but one for another network or of an
+        // unknown version is refused here rather than by the SSP.
+        _ = SilentPayments.DecodeIfSilentPayment(onChainAddress, wallet.Options.Network);
         var variables = new Dictionary<string, object>
         {
             ["leaf_external_ids"] = leafIds,
@@ -74,6 +78,13 @@ public static class WithdrawalService
     /// and no leaves are handed over.
     /// </para>
     /// <para>
+    /// A BIP-352 silent payment address can be paid too. Its output key depends on the SSP's
+    /// inputs, so the SSP returns a proof with the exit (its inputs' parent transactions, the ECDH
+    /// share with the address's scan key and a BIP-374 DLEQ proof for it) and the wallet derives
+    /// the key from those: the exit must be unsigned, spend only P2WPKH outputs, and pay the
+    /// derived key in output 0. The SSP must support silent payment withdrawals.
+    /// </para>
+    /// <para>
     /// The exit speaks the protocol the coordinator requires today: the connector-input refund
     /// transactions are FROST-signed by the user and sent together with the encrypted key-tweak
     /// package in a single <c>cooperative_exit_v2</c> call, as the reference SDK's
@@ -81,7 +92,10 @@ public static class WithdrawalService
     /// </para>
     /// </remarks>
     /// <param name="wallet">The Spark wallet.</param>
-    /// <param name="onChainAddress">Destination Bitcoin address on the wallet's network (P2PKH, P2SH, P2WPKH, P2WSH, or P2TR).</param>
+    /// <param name="onChainAddress">
+    /// Destination on the wallet's network: a P2PKH, P2SH, P2WPKH, P2WSH or P2TR address, or a
+    /// version 0 silent payment address (<c>sp1q…</c> on mainnet, <c>sprt1q…</c> on regtest).
+    /// </param>
     /// <param name="amountSats">Amount in sats to withdraw, fee included.</param>
     /// <param name="maxFeeSats">
     /// Highest fee the caller accepts. When <c>null</c> the SSP's fee quote for the selected
@@ -105,7 +119,7 @@ public static class WithdrawalService
         }
 
         // Fail fast on a malformed or wrong-network destination, before any leaf is moved.
-        _ = CoopExitValidator.ScriptPubKeyFor(onChainAddress, wallet.Options.Network);
+        _ = CoopExitValidator.CheckDestination(onChainAddress, wallet.Options.Network);
 
         // Select leaves that sum to exactly the requested amount (swapping via the SSP if
         // needed): the SSP exits the full value of the leaves it is given.
@@ -216,7 +230,7 @@ public static class WithdrawalService
     private static async Task<DrainPlan> DrainPlanAsync(SparkWallet wallet, string onChainAddress, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(onChainAddress);
-        _ = CoopExitValidator.ScriptPubKeyFor(onChainAddress, wallet.Options.Network);
+        _ = CoopExitValidator.CheckDestination(onChainAddress, wallet.Options.Network);
         try
         {
             _ = await wallet.ClaimPendingTransfersAsync(ct).ConfigureAwait(false);
@@ -262,11 +276,13 @@ public static class WithdrawalService
         var leafIds = selectedLeaves.Select(l => l.Id).ToArray();
         var minimumPayoutSats = amountSats - feeCap;
         var receiverPubKey = options.RequireSspIdentityPublicKey();
+        var silentPayment = CoopExitValidator.CheckDestination(onChainAddress, options.Network);
 
-        // Step 1: ask the SSP to build the exit and connector transactions.
+        // Step 1: ask the SSP to build the exit and connector transactions, with the proof that
+        // the exit pays a silent payment address when it is one.
         var transferId = Guid.NewGuid().ToString("D");
         var sspResponse = await wallet.SspClient.ExecuteAsync<RequestCoopExitResponse>(
-            Mutations.RequestCoopExit,
+            silentPayment is null ? Mutations.RequestCoopExit : Mutations.RequestCoopExitWithSilentPaymentProof,
             new Dictionary<string, object>
             {
                 ["leaf_external_ids"] = leafIds,
@@ -280,14 +296,24 @@ public static class WithdrawalService
             ?? throw new SparkUntrustedResponseException(Operation, "The SSP returned no cooperative exit request.");
 
         // Step 2: verify what the SSP built before signing anything.
-        var validated = CoopExitValidator.Validate(
-            request.RawCoopExitTransaction,
-            request.RawConnectorTransaction,
-            request.CoopExitTxid,
-            onChainAddress,
-            minimumPayoutSats,
-            selectedLeaves.Count,
-            options.Network);
+        var validated = silentPayment is null
+            ? CoopExitValidator.Validate(
+                request.RawCoopExitTransaction,
+                request.RawConnectorTransaction,
+                request.CoopExitTxid,
+                onChainAddress,
+                minimumPayoutSats,
+                selectedLeaves.Count,
+                options.Network)
+            : CoopExitValidator.ValidateSilentPayment(
+                request.RawCoopExitTransaction,
+                request.RawConnectorTransaction,
+                request.CoopExitTxid,
+                silentPayment,
+                request.SilentPaymentProof,
+                minimumPayoutSats,
+                selectedLeaves.Count,
+                options.Network);
         var connectorTxBytes = Convert.FromHexString(request.RawConnectorTransaction.Trim());
         var connectorTx = RawTransaction.Parse(connectorTxBytes, "connector tx");
 

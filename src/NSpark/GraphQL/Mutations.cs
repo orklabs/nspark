@@ -148,6 +148,46 @@ internal static class Mutations
         }
         """;
 
+    /// <summary>
+    /// <see cref="RequestCoopExit"/> that also selects the proof the SSP returns with an exit to a
+    /// silent payment address. Asked only for those, so other withdrawals keep working against an
+    /// SSP that does not serve the field.
+    /// </summary>
+    public const string RequestCoopExitWithSilentPaymentProof = """
+        mutation RequestCoopExit(
+            $leaf_external_ids: [UUID!]!,
+            $withdrawal_address: String!,
+            $exit_speed: ExitSpeed!,
+            $withdraw_all: Boolean,
+            $user_outbound_transfer_external_id: UUID
+        ) {
+            request_coop_exit(input: {
+                leaf_external_ids: $leaf_external_ids,
+                withdrawal_address: $withdrawal_address,
+                exit_speed: $exit_speed,
+                withdraw_all: $withdraw_all,
+                user_outbound_transfer_external_id: $user_outbound_transfer_external_id
+            }) {
+                request {
+                    id
+                    raw_connector_transaction
+                    raw_coop_exit_transaction
+                    coop_exit_txid
+                    status
+                    silent_payment_proof {
+                        output_index
+                        input_public_keys
+                        input_outpoints
+                        input_prevout_scripts
+                        input_prevout_transactions
+                        ecdh_share
+                        dleq_proof
+                    }
+                }
+            }
+        }
+        """;
+
     public const string CompleteCoopExit = """
         mutation CompleteCoopExit(
             $user_outbound_transfer_external_id: UUID!

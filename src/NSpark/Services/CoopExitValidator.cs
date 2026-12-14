@@ -1,5 +1,7 @@
 using NBitcoin;
+using NSpark.Bitcoin;
 using NSpark.Exceptions;
+using NSpark.GraphQL;
 
 namespace NSpark.Services;
 
@@ -92,6 +94,23 @@ internal static class CoopExitValidator
         }
     }
 
+    /// <summary>
+    /// Check a withdrawal destination before anything moves: a script address on the wallet's
+    /// network, or a version 0 silent payment address for it, which is returned.
+    /// </summary>
+    /// <exception cref="SparkConfigurationException">The address is malformed or for another network.</exception>
+    internal static SilentPayments.Address? CheckDestination(string address, SparkNetwork network)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(address);
+        var silentPayment = SilentPayments.DecodeIfSilentPayment(address, network);
+        if (silentPayment is null)
+        {
+            _ = ScriptPubKeyFor(address, network);
+        }
+
+        return silentPayment;
+    }
+
     /// <summary>Transaction id in internal (little-endian) byte order, the form used in input prevouts.</summary>
     internal static byte[] TxidInternal(Transaction tx) => tx.GetHash().ToBytes();
 
@@ -142,7 +161,77 @@ internal static class CoopExitValidator
         }
 
         var expectedScript = ScriptPubKeyFor(payoutAddress, network);
+        return ValidateWith(
+            rawCoopExitTransactionHex,
+            rawConnectorTransactionHex,
+            coopExitTxidHex,
+            leafCount,
+            network,
+            (exitTx, _) =>
+            {
+                for (int i = 0; i < exitTx.Outputs.Count; i++)
+                {
+                    var output = exitTx.Outputs[i];
+                    if (output.ScriptPubKey == expectedScript && output.Value.Satoshi >= minimumPayoutSats)
+                    {
+                        return (i, (ulong)output.Value.Satoshi);
+                    }
+                }
 
+                throw new SparkUntrustedResponseException(
+                    Operation,
+                    $"The SSP cooperative exit transaction does not pay {payoutAddress} at least {minimumPayoutSats} sats.");
+            });
+    }
+
+    /// <summary>
+    /// <see cref="Validate"/> for a withdrawal to a silent payment address: the payout is checked
+    /// with the SSP's proof (see <see cref="SilentPayments.VerifyPayout"/>) instead of against a
+    /// script the wallet computes. It must be output 0.
+    /// </summary>
+    internal static ValidatedExit ValidateSilentPayment(
+        string? rawCoopExitTransactionHex,
+        string? rawConnectorTransactionHex,
+        string? coopExitTxidHex,
+        SilentPayments.Address payoutAddress,
+        SilentPaymentProofData? proof,
+        long minimumPayoutSats,
+        int leafCount,
+        SparkNetwork network)
+    {
+        ArgumentNullException.ThrowIfNull(payoutAddress);
+        if (minimumPayoutSats <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(minimumPayoutSats), minimumPayoutSats, "Minimum payout must be positive.");
+        }
+        if (leafCount <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(leafCount), leafCount, "At least one leaf is required.");
+        }
+
+        return ValidateWith(
+            rawCoopExitTransactionHex,
+            rawConnectorTransactionHex,
+            coopExitTxidHex,
+            leafCount,
+            network,
+            (_, raw) => (0, SilentPayments.VerifyPayout(raw, payoutAddress, proof, minimumPayoutSats)));
+    }
+
+    /// <summary>
+    /// The checks every exit gets: the exit transaction hashes to the reported txid, pays the
+    /// user (<paramref name="payout"/>, given the parsed transaction and its raw form with any
+    /// witness data), and the connector transaction spends it with one output per leaf plus the
+    /// SSP's.
+    /// </summary>
+    private static ValidatedExit ValidateWith(
+        string? rawCoopExitTransactionHex,
+        string? rawConnectorTransactionHex,
+        string? coopExitTxidHex,
+        int leafCount,
+        SparkNetwork network,
+        Func<Transaction, RawTransaction, (int Vout, ulong Sats)> payout)
+    {
         var exitTx = ParseTransaction(rawCoopExitTransactionHex, "raw_coop_exit_transaction", network);
         var exitTxid = TxidInternal(exitTx);
 
@@ -154,24 +243,8 @@ internal static class CoopExitValidator
                 $"The SSP coop exit response is inconsistent: coop_exit_txid '{coopExitTxidHex}' does not match raw_coop_exit_transaction ({exitTx.GetHash()}).");
         }
 
-        var payoutVout = -1;
-        ulong payoutSats = 0;
-        for (int i = 0; i < exitTx.Outputs.Count; i++)
-        {
-            var output = exitTx.Outputs[i];
-            if (output.ScriptPubKey == expectedScript && output.Value.Satoshi >= minimumPayoutSats)
-            {
-                payoutVout = i;
-                payoutSats = (ulong)output.Value.Satoshi;
-                break;
-            }
-        }
-        if (payoutVout < 0)
-        {
-            throw new SparkUntrustedResponseException(
-                Operation,
-                $"The SSP cooperative exit transaction does not pay {payoutAddress} at least {minimumPayoutSats} sats.");
-        }
+        // ParseTransaction has read these bytes already.
+        var (payoutVout, payoutSats) = payout(exitTx, RawTransaction.ParseHex(rawCoopExitTransactionHex, "raw_coop_exit_transaction"));
 
         var connectorTx = ParseTransaction(rawConnectorTransactionHex, "raw_connector_transaction", network);
         if (connectorTx.Inputs.Count == 0)
