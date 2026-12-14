@@ -572,6 +572,7 @@ public static class TransferService
                 ExpiryTime = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(
                     DateTimeOffset.UtcNow + TransferExpiry),
                 TransferPackage = transferPackage,
+                SparkInvoice = sparkInvoice ?? string.Empty,
             };
             start = async token =>
             {

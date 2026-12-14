@@ -254,6 +254,19 @@ public sealed class SparkReadonlyClient
         CancellationToken ct = default) =>
         DepositService.GetStaticDepositUtxosAsync(_reader, Identity(sparkAddress), pageSize, cursor, excludeClaimed, includePending, ct);
 
+    // ───────────────────────────────── Spark invoices ─────────────────────────────────
+
+    /// <summary>
+    /// What the operators know of each invoice: whether it was paid, and by which transfer or token
+    /// transaction. One status per invoice, in the order asked.
+    /// </summary>
+    /// <param name="invoices">Spark invoices on the client's network.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <exception cref="SparkConfigurationException">A string is not a Spark invoice on the client's network; nothing is asked then.</exception>
+    /// <exception cref="SparkUntrustedResponseException">The operators answered with a status this SDK does not know, or a malformed reference.</exception>
+    public Task<IReadOnlyList<SparkInvoiceStatus>> GetSparkInvoicesAsync(IEnumerable<string> invoices, CancellationToken ct = default) =>
+        SparkInvoiceService.QuerySparkInvoicesAsync(_reader, invoices, ct);
+
     // ───────────────────────────────── Tokens ─────────────────────────────────
 
     /// <summary>

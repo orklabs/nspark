@@ -64,6 +64,18 @@ public static class SparkAddress
     }
 
     /// <summary>
+    /// Decode a Spark invoice for <paramref name="network"/>: what it asks for, from whom and until
+    /// when. Its fields are checked as the reference SDK checks them, and its receiver's
+    /// signature, if it carries one, is verified.
+    /// </summary>
+    /// <exception cref="SparkConfigurationException">
+    /// Not a Spark invoice for <paramref name="network"/> (a plain address included), a field the
+    /// reference SDK refuses, or a signature that is not its receiver's: the invoice was altered.
+    /// </exception>
+    public static Models.SparkInvoiceDetails DecodeInvoice(string invoice, SparkNetwork network) =>
+        SparkInvoiceService.Decode(invoice, network);
+
+    /// <summary>
     /// Decode a Spark address and extract the 33-byte identity public key it carries. The network
     /// is taken from the address's prefix.
     /// </summary>

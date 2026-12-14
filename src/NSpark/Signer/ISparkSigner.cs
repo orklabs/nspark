@@ -258,4 +258,13 @@ public interface ISparkSigner
     /// </summary>
     public Task<byte[]> SignTaprootKeySpendAsync(SparkWalletKey key, byte[] sighash, CancellationToken ct = default) =>
         throw new NotSupportedException("This signer does not sign taproot key-path spends.");
+
+    /// <summary>
+    /// BIP-340 Schnorr-sign a 32-byte <paramref name="messageHash"/> with the identity key, untweaked
+    /// (the reference SDK's <c>signSchnorrWithIdentityKey</c>), as a Spark invoice is signed by its
+    /// receiver. Returns the 64-byte signature. The default implementation refuses: a signer that
+    /// keeps keys elsewhere implements it to let the wallet create signed invoices.
+    /// </summary>
+    public Task<byte[]> SignSchnorrWithIdentityKeyAsync(byte[] messageHash, CancellationToken ct = default) =>
+        throw new NotSupportedException("This signer does not make Schnorr signatures with the identity key.");
 }

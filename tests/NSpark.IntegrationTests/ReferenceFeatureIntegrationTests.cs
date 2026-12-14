@@ -28,6 +28,10 @@ public class ReferenceFeatureIntegrationTests
 
     private const string MovesTokens = "Creates, mints and moves a test token between test wallets A and B";
 
+    private const string MovesSats = "Moves sats between test wallets A, B and C, and back";
+
+    private const string MovesInvoiceTokens = "Mints NSPK and moves it from test wallet A to B against an invoice, and back";
+
     private const string MovesNspk = "Moves NSPK from test wallet A to B and C, and back";
 
     private SparkConnection _client = null!;
@@ -335,6 +339,114 @@ public class ReferenceFeatureIntegrationTests
         Assert.That(utxos.Select(u => (u.Txid, u.Vout)), Is.Unique);
         Assert.That(utxos.Select(u => u.Address), Is.All.Matches<string>(a => addresses.Contains(a)));
         Assert.That(utxos.Select(u => u.Txid), Is.All.Matches<string>(t => t.Length == 64));
+    }
+
+    [Test]
+    [CancelAfter(120_000)]
+    public async Task Invoices_a_wallet_creates_decode_to_what_was_asked_and_none_reads_as_paid(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA, account: IdleAccount);
+        var payer = await _client.CreateWalletAsync(TestSecrets.MnemonicB, account: IdleAccount);
+        var expires = DateTimeOffset.UtcNow.AddHours(1);
+
+        var sats = await wallet.CreateSatsInvoiceAsync(1_000, "nspark invoice test", payer.GetSparkAddress(), expires, ct: ct);
+        var tokens = await wallet.CreateTokensInvoiceAsync(
+            TokenIdentifier.Encode(Enumerable.Repeat((byte)0x5a, 32).ToArray(), SparkNetwork.Mainnet), 7, ct: ct);
+        var open = await wallet.CreateSatsInvoiceAsync(ct: ct);
+        TestContext.Out.WriteLine(sats);
+
+        var decoded = SparkAddress.DecodeInvoice(sats, SparkNetwork.Mainnet);
+        Assert.That(decoded.AmountSats, Is.EqualTo(1_000));
+        Assert.That(decoded.SenderIdentityPublicKeyHex, Is.EqualTo(payer.IdentityPublicKeyHex));
+        Assert.That(decoded.ReceiverIdentityPublicKeyHex, Is.EqualTo(wallet.IdentityPublicKeyHex));
+        Assert.That(decoded.IsSigned, Is.True);
+        Assert.That(SparkAddress.DecodeInvoice(tokens, SparkNetwork.Mainnet).TokenAmount, Is.EqualTo((UInt128)7));
+
+        var statuses = await wallet.QuerySparkInvoicesAsync([sats, tokens, open], ct);
+        foreach (var status in statuses)
+        {
+            TestContext.Out.WriteLine($"{status.State} {status.TransferId} {status.TokenTransactionHashHex}");
+        }
+
+        Assert.That(statuses.Select(s => s.Invoice), Is.EqualTo(new[] { sats, tokens, open }));
+        Assert.That(statuses.Select(s => s.State), Is.All.EqualTo(SparkInvoiceState.NotFound));
+
+        // Only the named sender may pay; another wallet's attempt is refused before anything is sent.
+        var stranger = await _client.CreateWalletAsync(TestSecrets.MnemonicC, account: IdleAccount);
+        var refused = await stranger.PaySparkInvoicesAsync([new(sats)], ct);
+        Assert.That(refused.InvalidInvoices.Single().Error.Message, Does.Contain("only sender"));
+    }
+
+    [Test, Explicit(MovesSats)]
+    [CancelAfter(600_000)]
+    public async Task A_sats_invoice_is_paid_once_reads_as_paid_and_cannot_be_paid_again(CancellationToken ct)
+    {
+        var payer = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var payee = await _client.CreateWalletAsync(TestSecrets.MnemonicB);
+        const long amount = 100;
+
+        var invoice = await payee.CreateSatsInvoiceAsync(amount, "nspark invoice test", expiresAt: DateTimeOffset.UtcNow.AddMinutes(30), ct: ct);
+        var paid = await payer.PaySparkInvoicesAsync([new(invoice)], ct);
+        Assert.That(paid.SatsFailures, Is.Empty, string.Join("; ", paid.SatsFailures.Select(f => f.Error.Message)));
+        var transfer = paid.SatsPayments.Single().Transfer;
+        // The coordinator's answer to the start does not repeat the invoice (as the reference SDK
+        // sees it too); the operators' record of the transfer does.
+        var recorded = await payer.GetTransferAsync(transfer.Id, ct);
+        TestContext.Out.WriteLine($"paid by {transfer.Id}: {transfer.Status}, invoice bound: {recorded?.SparkInvoice == invoice}");
+        Assert.That(recorded?.SparkInvoice, Is.EqualTo(invoice));
+        Assert.That(transfer.ValueSentByWalletSats, Is.EqualTo(amount));
+
+        SparkInvoiceStatus? status = null;
+        await WaitForAsync(
+            async () => (status = (await payee.QuerySparkInvoicesAsync([invoice], ct))[0]).State
+                is SparkInvoiceState.Finalized or SparkInvoiceState.Pending,
+            "the invoice to read as paid",
+            ct);
+        TestContext.Out.WriteLine($"status {status}");
+        Assert.That(status!.TransferId, Is.EqualTo(transfer.Id));
+
+        var again = await payer.PaySparkInvoicesAsync([new(invoice)], ct);
+        TestContext.Out.WriteLine($"paying again: {again.SatsFailures.SingleOrDefault()?.Error.Message}");
+        Assert.That(again.SatsPayments, Is.Empty, "an invoice is paid at most once");
+
+        await payee.ClaimPendingTransfersAsync(ct);
+        var back = await payer.CreateSatsInvoiceAsync(amount, "nspark invoice test refund", ct: ct);
+        var refund = await payee.PaySparkInvoicesAsync([new(back)], ct);
+        Assert.That(refund.SatsPayments, Has.Count.EqualTo(1), string.Join("; ", refund.SatsFailures.Select(f => f.Error.Message)));
+        await payer.ClaimPendingTransfersAsync(ct);
+    }
+
+    [Test, Explicit(MovesInvoiceTokens)]
+    [CancelAfter(600_000)]
+    public async Task A_tokens_invoice_is_paid_by_a_transaction_that_carries_it_and_reads_as_paid(CancellationToken ct)
+    {
+        var issuer = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var payee = await _client.CreateWalletAsync(TestSecrets.MnemonicB);
+        var token = (await issuer.QueryTokenMetadataAsync(issuerPublicKeys: [issuer.IdentityPublicKey], ct: ct))
+            .FirstOrDefault(t => t.TokenTicker == "NSPK")?.TokenIdentifier;
+        Assume.That(token, Is.Not.Null, "wallet A has not issued NSPK");
+        UInt128 amount = 3;
+        if (await TokenBalanceAsync(issuer, token!, ct) < amount)
+        {
+            await issuer.MintTokensAsync(token!, amount, ct);
+        }
+
+        var before = await TokenBalanceAsync(payee, token!, ct);
+        var invoice = await payee.CreateTokensInvoiceAsync(token, amount, "nspark invoice test", ct: ct);
+        var paid = await issuer.PaySparkInvoicesAsync([new(invoice)], ct);
+        Assert.That(paid.TokenFailures, Is.Empty, string.Join("; ", paid.TokenFailures.Select(f => f.Error.Message)));
+        var payment = paid.TokenPayments.Single();
+        TestContext.Out.WriteLine($"paid by {payment.TransactionHashHex}");
+
+        SparkInvoiceStatus? status = null;
+        await WaitForAsync(
+            async () => (status = (await payee.QuerySparkInvoicesAsync([invoice], ct))[0]).State == SparkInvoiceState.Finalized,
+            "the tokens invoice to read as paid",
+            ct);
+        Assert.That(status!.TokenTransactionHashHex, Is.EqualTo(payment.TransactionHashHex));
+        await WaitForAsync(async () => await TokenBalanceAsync(payee, token!, ct) >= before + amount, "the payee to see the tokens", ct);
+
+        await payee.TransferTokensAsync(token!, amount, issuer.GetSparkAddress(), ct: ct);
     }
 
     [Test]

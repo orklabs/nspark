@@ -94,6 +94,20 @@ public sealed class SparkSigner : ISparkSigner
     }
 
     /// <inheritdoc/>
+    public Task<byte[]> SignSchnorrWithIdentityKeyAsync(byte[] messageHash, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(messageHash);
+        if (messageHash.Length != 32)
+        {
+            throw new ArgumentException("A Schnorr-signed message hash is 32 bytes.", nameof(messageHash));
+        }
+
+        // A script-path signature is BIP-340 with the key itself, untweaked: what is wanted here.
+        var signature = _keys.IdentityKey.PrivateKey.SignTaprootScriptSpend(new uint256(messageHash), TaprootSigHash.Default);
+        return Task.FromResult(signature.SchnorrSignature.ToBytes());
+    }
+
+    /// <inheritdoc/>
     public Task<byte[]> SignCompactWithIdentityKeyAsync(byte[] messageHash, CancellationToken ct = default)
     {
         var hash = new uint256(messageHash);

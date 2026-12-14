@@ -251,6 +251,47 @@ public static class TokenService
     }
 
     /// <summary>
+    /// One token transaction paying each of <paramref name="receivers"/> its amount of one token,
+    /// with change back to the wallet, carrying <paramref name="invoices"/> as its invoice
+    /// attachments, in ordinal order as the reference SDK sorts them, so the operators record the
+    /// invoices paid. Returns the transaction's hash.
+    /// </summary>
+    internal static async Task<string> TransferTokensToInvoicesAsync(
+        SparkWallet wallet,
+        byte[] rawTokenIdentifier,
+        string bech32mTokenIdentifier,
+        IReadOnlyList<(byte[] Receiver, UInt128 Amount)> receivers,
+        IReadOnlyList<string> invoices,
+        CancellationToken ct)
+    {
+        var total = UInt128.Zero;
+        foreach (var (_, amount) in receivers)
+        {
+            total = checked(total + amount);
+        }
+
+        var outputs = await FetchTokenOutputsAsync(wallet, [ByteString.CopyFrom(rawTokenIdentifier)], ct).ConfigureAwait(false);
+        if (outputs.Count == 0)
+        {
+            throw new SparkConfigurationException(
+                "token.transfer",
+                $"Insufficient token balance for {bech32mTokenIdentifier}: need {total}, have 0.");
+        }
+
+        var selected = wallet.TokenOutputLocks.Acquire(
+            outputs, spendable => SelectTokenOutputs(spendable, total, TokenSelectionStrategy.SmallFirst));
+        var specs = receivers.Select(r => new TokenOutputSpec(r.Receiver, rawTokenIdentifier, r.Amount)).ToList();
+        var draft = TransferDraft(wallet, selected, TransferOutputs(selected, specs, wallet.IdentityPublicKey));
+        foreach (var invoice in invoices.Order(StringComparer.Ordinal))
+        {
+            draft.TokenTransactionMetadata.InvoiceAttachments.Add(new InvoiceAttachment { SparkInvoice = invoice });
+        }
+
+        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
+        return hash;
+    }
+
+    /// <summary>
     /// Pay several receivers, in one token or several, in one token transaction, with change back
     /// to the wallet for each token, as the reference SDK's <c>batchTransferTokens</c>.
     /// </summary>
@@ -810,7 +851,7 @@ public static class TokenService
     /// transfer (or as the issuer of a mint or create), and returns the final transaction's hash
     /// and, for a create, the token's identifier.
     /// </summary>
-    private static async Task<(string TransactionHashHex, byte[]? TokenIdentifier)> SendTokenTransactionAsync(
+    internal static async Task<(string TransactionHashHex, byte[]? TokenIdentifier)> SendTokenTransactionAsync(
         SparkWallet wallet,
         PartialTokenTransaction draft,
         IReadOnlyList<OutputWithPreviousTransactionData> spentOutputs,

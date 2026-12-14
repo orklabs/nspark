@@ -112,6 +112,17 @@ operator stand-in and, where no funds move, against mainnet:
   - `OptimizeTokenOutputsAsync(threshold, maxOutputs)` merges a token's outputs once the wallet
     holds more than `threshold` of them.
   - `GetTokenL1Address()` returns the P2WPKH address of the identity key.
+- **Spark invoices.**
+  - `CreateSatsInvoiceAsync` and `CreateTokensInvoiceAsync` make signed invoices encoded as
+    Spark addresses. Amount, memo, payer and expiry are each optional.
+  - `PaySparkInvoicesAsync` pays several in one call, in sats and tokens. A sats payment's
+    `Transfer` is the coordinator's answer to the send, which does not repeat the invoice, so
+    its `SparkInvoice` is null; `GetTransferAsync` reads the transfer back with it.
+  - `QuerySparkInvoicesAsync` reports each invoice's status, and `SparkAddress.DecodeInvoice`
+    reads one.
+
+  Invoices are encoded in the canonical field order, with the payment field last. Mainnet
+  operators refuse invoices in any other order.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key

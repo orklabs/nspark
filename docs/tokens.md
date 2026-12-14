@@ -89,4 +89,5 @@ A refusal throws `SparkConnectionException` with the operator's status.
 
 ## See also
 
+- [`spark-payments.md`](spark-payments.md): token invoices
 - [`read-only-access.md`](read-only-access.md): reading a wallet's tokens without its seed

@@ -1,0 +1,85 @@
+# Spark payments: invoices, several receivers, hash locks
+
+All the calls here are extension methods in `NSpark.Services`.
+
+## Spark invoices
+
+A Spark invoice is a Spark address that also carries what is asked for. It can ask for sats
+or for a token, and can name an amount, a memo, the only payer allowed, and an expiry. The
+receiver's identity key signs it.
+
+```csharp
+// The payee.
+var invoice = await payee.CreateSatsInvoiceAsync(
+    amountSats: 2_500,
+    memo: "Order 1042",
+    expiresAt: DateTimeOffset.UtcNow.AddHours(1));
+
+var tokenInvoice = await payee.CreateTokensInvoiceAsync(
+    bech32mTokenIdentifier: "btkn1…", amount: 100);
+
+// The payer: any mix of sats and token invoices in one call.
+var result = await payer.PaySparkInvoicesAsync([
+    new SparkInvoicePayment(invoice),
+    new SparkInvoicePayment(tokenInvoice),
+]);
+
+// Anyone: has it been paid?
+var statuses = await payee.QuerySparkInvoicesAsync([invoice]);
+```
+
+- **Amounts.** `amountSats: null` (or `amount: null`) lets the payer choose. The payer then
+  sets `SparkInvoicePayment.Amount`.
+- **Payer.** `senderSparkAddress` restricts who may pay.
+- **Another receiver.** `receiverIdentityPublicKeyHex` makes an invoice that pays another
+  wallet. It is unsigned, because only the receiver can sign it.
+- **Reading.** `SparkAddress.DecodeInvoice(invoice, network)` reads an invoice without paying
+  it.
+- **The payment's transfer.** For a sats invoice, `SatsPayments[i].Transfer` is the
+  coordinator's answer to the send. That answer does not repeat the invoice, so its
+  `SparkInvoice` is null. `GetTransferAsync(transfer.Id)` reads the transfer back with the
+  invoice, and `QuerySparkInvoicesAsync` names the transfer that paid it.
+- **Wrong use.** An invoice passed to `SendAsync` or `TransferTokensAsync`, which take plain
+  addresses, is refused. Paying it as an address would ignore its amount, expiry and payer.
+
+`PaySparkInvoicesAsync` works in this order:
+
+1. **Checks.** Every invoice is checked first:
+   - its network;
+   - its expiry, by the operators' clock;
+   - its payer restriction;
+   - its amount;
+   - its token;
+   - its signature, which must be the receiver's.
+
+   If any invoice fails, nothing is paid and the invalid invoices come back in
+   `InvalidInvoices`.
+2. **Tokens.** Token invoices are paid with one token transaction per token.
+3. **Sats.** Sats invoices are paid one transfer each, in order.
+
+A failed payment is reported for its own invoices, and the others go on. A sats payment
+whose outcome cannot be told is reported with `SparkSendOutcomeUnknownException`. Pay it
+again under its `SparkInvoicePayment.TransferId`, and the operators settle it once (see
+[`error-handling.md`](error-handling.md#sends-whose-outcome-is-unknown)).
+
+An invoice that is already paid is one such case. The operators refuse the payment with
+`FAILED_PRECONDITION` "invoice has already been paid", and leave no transfer under its id.
+NSpark reports that as an unknown outcome, as the reference SDK does: the same refusal would
+answer a second copy of the payment's own call, while the first copy might still commit. A
+retry under the id is refused the same way, so it settles nothing. Ask
+`QuerySparkInvoicesAsync` instead. If the invoice reads `Finalized` with another
+`TransferId`, it was paid by that transfer. That transfer has committed, and the operators
+refuse every other payment of the invoice, so this payment can never go through.
+
+Each status is one of `Pending`, `Finalized`, `Returned` or `NotFound`. The `Mismatched…`
+states report a payment that names the invoice but does not meet its terms. `TransferId` or
+`TokenTransactionHashHex` names the payment.
+
+Mainnet operators accept only the canonical encoding, with the payment field written last.
+NSpark writes that order and re-encodes the reference SDK's invoices byte for byte.
+
+## See also
+
+- [`error-handling.md`](error-handling.md): settling sends whose outcome is unknown
+- [`tokens.md`](tokens.md): token transfers and history
+- [`signer.md`](signer.md): the signer members these features use

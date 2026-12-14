@@ -60,6 +60,7 @@ Every read names the wallet by its Spark address on the client's network:
 | Static deposit addresses | `GetStaticDepositAddressesAsync` |
 | UTXOs at a deposit address | `GetUtxosForDepositAddressAsync` |
 | Static deposit UTXOs, paged | `GetStaticDepositUtxosAsync` |
+| Spark invoice statuses | `GetSparkInvoicesAsync` |
 | Token balances | `GetTokenBalancesAsync` |
 | Token transactions, by filter or by hash | `GetTokenTransactionsAsync`, `GetTokenTransactionsByHashAsync` |
 
