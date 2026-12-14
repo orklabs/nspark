@@ -55,6 +55,11 @@ out once, because a copy of a call that failed may still arrive and commit.
 A send that fails there is looked up instead (see
 [Sends whose outcome is unknown](#sends-whose-outcome-is-unknown)).
 
+Signing in to an operator has a 10 s budget, as in the reference SDK: the
+challenge exchange is retried on UNAVAILABLE, INTERNAL and UNKNOWN within it,
+and a DEADLINE_EXCEEDED or CANCELLED exchange ends the attempt at once with
+`SparkConnectionException`.
+
 ## What's retryable?
 
 The base `SparkException` exposes `IsRetryable`. The default is `false`;

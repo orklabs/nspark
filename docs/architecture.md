@@ -147,6 +147,12 @@ The operator transport follows the reference SDK's connection manager:
    that call may still commit after it failed, so a failed send is looked up
    on every operator under its transfer id instead (the reference SDK's
    send-outcome resolution; see [`error-handling.md`](error-handling.md)).
+3. **Keepalive** — every connection is pinged after 30 s idle, with or
+   without calls in flight, and dropped when a ping goes 10 s unanswered, as
+   in the reference SDK's Node transport. Response streams get a 16 MB HTTP/2
+   window.
+4. **Authentication budget** — signing in to an operator gets 10 s in all,
+   across the challenge exchanges and the waits between them.
 5. **Idempotency** — operations the transport may retry after the operators
    applied them carry an `x-idempotency-key`: leaf renewals (the txid of the
    refund being replaced), Lightning preimage swaps (the transfer id) and

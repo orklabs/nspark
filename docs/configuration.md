@@ -285,10 +285,14 @@ The operator transport follows the reference SDK and is not configurable:
   authentication service, the event subscription and `start_transfer_v2`
   (the call that hands a Spark send's leaves over) are not retried by the
   transport.
+- **Keepalive**: a ping after 30 s idle, also with no call in flight; a
+  connection whose ping goes 10 s unanswered is dropped. Response streams
+  get a 16 MB HTTP/2 window.
 - **Authentication**: one challenge exchange per operator and identity at a
-  time, shared by concurrent calls, up to 8 exchanges (a fresh challenge at
-  once when one expired or was used, after 250 ms when the connection
-  failed). A call the operator answers UNAUTHENTICATED drops the token and
+  time, shared by concurrent calls, up to 8 exchanges within 10 s (a fresh
+  challenge at once when one expired or was used, after 250 ms when the
+  connection failed with UNAVAILABLE, INTERNAL or UNKNOWN; a timed-out or
+  cancelled exchange ends the attempt). A call the operator answers UNAUTHENTICATED drops the token and
   is re-issued with a fresh one, up to 3 attempts.
 - **Clock**: token expiry and token-transaction timestamps use the
   operators' clock, estimated from the `date` and `x-processing-time-ms`

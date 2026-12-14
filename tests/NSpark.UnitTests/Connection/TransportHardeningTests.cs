@@ -37,7 +37,7 @@ public class TransportHardeningTests
     };
 
     /// <summary>A <c>grpc-timeout</c> header's value.</summary>
-    private static TimeSpan ParseGrpcTimeout(string value)
+    internal static TimeSpan ParseGrpcTimeout(string value)
     {
         var amount = long.Parse(value[..^1], CultureInfo.InvariantCulture);
         return value[^1] switch
@@ -87,13 +87,11 @@ public class TransportHardeningTests
             await EventStreamConnectionTests.EventsUntilConnectionAsync(wallet.SubscribeEventsAsync(ct), 1);
         });
 
+        // The authentication exchanges carry the handshake's own 10 s budget (AuthenticationBudgetTests).
         var timeouts = state.Timeouts;
-        foreach (var method in new[] { "get_challenge", "verify_challenge", "query_nodes" })
-        {
-            var timeout = timeouts.First(t => t.Method == method).Timeout;
-            timeout.Should().NotBeNull(method);
-            ParseGrpcTimeout(timeout!).Should().BeCloseTo(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(5), method);
-        }
+        var queryTimeout = timeouts.First(t => t.Method == "query_nodes").Timeout;
+        queryTimeout.Should().NotBeNull();
+        ParseGrpcTimeout(queryTimeout!).Should().BeCloseTo(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(5));
 
         timeouts.First(t => t.Method == "subscribe_to_events").Timeout.Should().BeNull();
     }
@@ -125,6 +123,19 @@ public class TransportHardeningTests
         });
 
         state.Methods.Should().Equal("query_nodes");
+    }
+
+    [Test]
+    public void Every_operator_channel_pings_its_connections_like_the_reference_SDK()
+    {
+        using var handler = GrpcConnectionPool.CreateHttpHandler();
+
+        // Operators answer pings more often than every 20 s with GOAWAY too_many_pings.
+        handler.KeepAlivePingDelay.Should().Be(TimeSpan.FromSeconds(30));
+        handler.KeepAlivePingTimeout.Should().Be(TimeSpan.FromSeconds(10));
+        handler.KeepAlivePingPolicy.Should().Be(HttpKeepAlivePingPolicy.Always);
+        handler.EnableMultipleHttp2Connections.Should().BeTrue();
+        handler.InitialHttp2StreamWindowSize.Should().Be(16 * 1024 * 1024);
     }
 
     [Test]

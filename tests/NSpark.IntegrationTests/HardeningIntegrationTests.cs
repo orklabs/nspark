@@ -1253,6 +1253,194 @@ public class HardeningIntegrationTests
             "and reported each with the transfer completed and its leaves held");
     }
 
+    // ── Send outcomes ──
+
+    /// <summary>The gRPC path of the coordinator's transfer request, read from the generated service.</summary>
+    private static readonly string StartTransferPath =
+        $"/{SparkService.Descriptor.FullName}/{SparkService.Descriptor.FindMethodByName("start_transfer_v2")!.Name}";
+
+    /// <summary>
+    /// Passes every call through except the next one to the armed path: that call goes on to the
+    /// operator whatever its caller does, its whole answer is read, and then its caller is
+    /// cancelled instead of answered, as when a client stops waiting for an answer already on its
+    /// way back.
+    /// </summary>
+    private sealed class AnswerHeldBackHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        private readonly object _gate = new();
+        private string? _path;
+        private CancellationTokenSource? _caller;
+
+        /// <summary>The held-back answer, once a call was caught: its gRPC status and its message's bytes.</summary>
+        public (Grpc.Core.StatusCode Status, byte[] Message)? Answer { get; private set; }
+
+        /// <summary>Catches the next call to <paramref name="path"/>, and cancels <paramref name="caller"/> once its answer is in.</summary>
+        public void Arm(string path, CancellationTokenSource caller)
+        {
+            lock (_gate)
+            {
+                (_path, _caller) = (path, caller);
+            }
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CancellationTokenSource? caller = null;
+            lock (_gate)
+            {
+                if (_caller is not null && request.RequestUri?.AbsolutePath == _path)
+                {
+                    (caller, _caller) = (_caller, null);
+                }
+            }
+
+            if (caller is null)
+            {
+                return await base.SendAsync(request, cancellationToken);
+            }
+
+            // The call reaches the operator whatever its caller does now, and its answer is read to the end.
+            using (var response = await base.SendAsync(request, CancellationToken.None))
+            {
+                var body = await response.Content.ReadAsByteArrayAsync(CancellationToken.None);
+
+                // One length-prefixed message: an uncompressed flag, a 4-byte length, the message.
+                Answer = (GrpcStatusOf(response), body.Length > 5 && body[0] == 0 ? body[5..] : []);
+            }
+
+            await caller.CancelAsync();
+            throw new OperationCanceledException("The caller stopped waiting before the answer reached it.", caller.Token);
+        }
+
+        /// <summary>A unary answer's gRPC status: in its trailers, or in its headers when it is an error with no message.</summary>
+        private static Grpc.Core.StatusCode GrpcStatusOf(HttpResponseMessage response)
+        {
+            var values = response.TrailingHeaders.TryGetValues("grpc-status", out var trailing) ? trailing
+                : response.Headers.TryGetValues("grpc-status", out var leading) ? leading
+                : null;
+            return values?.FirstOrDefault() is { } text
+                && int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var code)
+                    ? (Grpc.Core.StatusCode)code
+                    : Grpc.Core.StatusCode.Unknown;
+        }
+    }
+
+    /// <summary>A wallet for <paramref name="like"/>'s mnemonic on its own mainnet connection, whose operator calls go through <paramref name="handler"/>.</summary>
+    private async Task<(SparkConnection Connection, SparkWallet Wallet)> WalletOverAsync(HttpMessageHandler handler, SparkWallet like)
+    {
+        var connection = new SparkConnection(
+            Options.Create(new SparkOptions { Network = SparkNetwork.Mainnet }),
+            new HttpClient(),
+            Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance,
+            handler);
+        var wallet = await connection.CreateWalletAsync(like == _walletA ? TestSecrets.MnemonicA : TestSecrets.MnemonicB);
+        Assert.That(wallet.IdentityPublicKeyHex, Is.EqualTo(like.IdentityPublicKeyHex));
+        return (connection, wallet);
+    }
+
+    /// <summary>Resolves a send's outcome, asking again for up to a minute while the operators cannot tell.</summary>
+    private static async Task<SendOutcome> ResolveUntilSettledAsync(SparkWallet wallet, string transferId, CancellationToken ct)
+    {
+        var outcome = await wallet.ResolveSendOutcomeAsync(transferId, ct);
+        for (var attempt = 0; attempt < 12 && outcome.Kind == SendOutcomeKind.Unknown; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            outcome = await wallet.ResolveSendOutcomeAsync(transferId, ct);
+        }
+
+        return outcome;
+    }
+
+    /// <summary>
+    /// A send whose request reached the coordinator and committed after its caller stopped
+    /// waiting: the caller gets <see cref="SparkSendOutcomeUnknownException"/>; a wallet instance
+    /// that never saw the request resolves the id as committed; sending the payment again under the
+    /// id, as the exception's documentation says to, pays nothing more; and the receiver gets the
+    /// sats once.
+    /// </summary>
+    [Test, Explicit(MovesSats)]
+    public async Task A_send_whose_caller_stopped_waiting_after_it_committed_resolves_as_committed_and_its_retry_pays_nothing_more()
+    {
+        using var cts = Timeout(TimeSpan.FromMinutes(5));
+        var ct = cts.Token;
+        var pair = await MakePairAsync(ct);
+        const long amount = 10;
+        RequireSpendable(pair, amount + 5);
+        await pair.Receiver.ClaimPendingTransfersAsync(ct);
+        var receiverBefore = (await pair.Receiver.GetBalanceAsync(ct)).SatsBalance;
+        var senderBefore = (await pair.Sender.GetBalanceAsync(ct)).SatsBalance;
+        var address = pair.Receiver.GetSparkAddress();
+        var transferId = Guid.NewGuid().ToString("D");
+
+        // The sender again, on a connection that holds back the coordinator's answer to the transfer request.
+        using var handler = new AnswerHeldBackHandler(NSpark.Connection.GrpcConnectionPool.CreateHttpHandler());
+        var (connection, interrupted) = await WalletOverAsync(handler, pair.Sender);
+        using var ownConnection = connection;
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        handler.Arm(StartTransferPath, caller);
+        Exception? thrown = null;
+        try
+        {
+            var returned = await interrupted.SendAsync(address, amount, transferId, caller.Token);
+            TestContext.Out.WriteLine($"the interrupted send returned transfer {returned.Id}");
+        }
+        catch (Exception ex)
+        {
+            thrown = ex;
+            TestContext.Out.WriteLine($"the interrupted send threw {ex.GetType().Name}: {ex.Message}");
+        }
+
+        // The checks below run whatever it threw, so one run shows what the send did.
+        Assert.That(handler.Answer, Is.Not.Null, $"the transfer request never went out; the send threw {thrown}");
+        var (status, message) = handler.Answer!.Value;
+        TestContext.Out.WriteLine(
+            $"[{pair.SenderLabel}] the coordinator answered {status} to transfer {transferId}; its caller was cancelled before hearing it");
+        if (status != Grpc.Core.StatusCode.OK)
+        {
+            // Refused: nothing committed, and the operators must not show otherwise.
+            Assert.That((await pair.Sender.ResolveSendOutcomeAsync(transferId, ct)).Kind, Is.Not.EqualTo(SendOutcomeKind.Committed));
+            Assert.That((await pair.Sender.GetBalanceAsync(ct)).SatsBalance.Owned, Is.EqualTo(senderBefore.Owned));
+            Assert.Inconclusive($"The coordinator refused the transfer request ({status}), so no committed send was left to resolve.");
+        }
+
+        if (message.Length > 0)
+        {
+            Assert.That(StartTransferResponse.Parser.ParseFrom(message).Transfer.Id, Is.EqualTo(transferId));
+        }
+
+        // The fixture's wallet, which never saw the request, resolves the id from the operators.
+        var outcome = await ResolveUntilSettledAsync(pair.Sender, transferId, ct);
+        Assert.That(outcome.Kind, Is.EqualTo(SendOutcomeKind.Committed));
+        Assert.That(outcome.Transfer!.Id, Is.EqualTo(transferId));
+        Assert.That(outcome.Transfer.ValueSentByWalletSats, Is.EqualTo(amount));
+        var senderAfterSend = (await pair.Sender.GetBalanceAsync(ct)).SatsBalance;
+        Assert.That(senderAfterSend.Owned, Is.EqualTo(senderBefore.Owned - amount));
+
+        // Sending the payment again under its id pays nothing more: the operators report the send
+        // that committed, as the result or as the transfer the in-use exception carries.
+        string reported;
+        try
+        {
+            reported = (await pair.Sender.SendAsync(address, amount, transferId, ct)).Id;
+        }
+        catch (SparkTransferIdInUseException inUse)
+        {
+            reported = inUse.Transfer.Id;
+        }
+
+        Assert.That(reported, Is.EqualTo(transferId));
+        Assert.That((await pair.Sender.GetBalanceAsync(ct)).SatsBalance.Owned, Is.EqualTo(senderAfterSend.Owned));
+
+        // The receiver gets the payment once.
+        var receiverAfter = await ClaimUntilAsync(pair.Receiver, receiverBefore.Owned + amount, ct);
+        Assert.That(receiverAfter.Owned, Is.EqualTo(receiverBefore.Owned + amount));
+        TestContext.Out.WriteLine($"[{pair.SenderLabel}] resolved {transferId} as committed; sending it again paid nothing more");
+
+        // And the caller that stopped waiting was told the outcome is unknown, under the id it sent.
+        Assert.That(thrown, Is.TypeOf<SparkSendOutcomeUnknownException>(), "what the interrupted send threw");
+        Assert.That(((SparkSendOutcomeUnknownException)thrown!).TransferId, Is.EqualTo(transferId));
+    }
+
     // ── Direct refunds ──
 
     /// <summary>

@@ -85,6 +85,18 @@ will be reflected here.
   V2 left the reference SDK in 0.13.0), so every V2 token transaction failed at its first call.
   Token transactions are V3, which was already the default. Migration: delete the setting.
 
+### Fixed
+- **A connection that died silently is dropped within 40 s.** It was found only when a call on
+  it reached the 60 s deadline. Every operator connection is now pinged after 30 s without
+  traffic, also with no call in flight, and dropped when a ping goes 10 s unanswered, as in the
+  reference SDK's Node transport (operators refuse pings more often than every 20 s). Response
+  streams get a 16 MB HTTP/2 window, as the reference SDK's flow-control window.
+- **Signing in to an operator gets 10 s in all**, as in the reference SDK. Each challenge
+  exchange runs against the time left, and the waits between exchanges stop at the budget. A
+  DEADLINE_EXCEEDED or CANCELLED exchange is no longer retried: it ends the attempt with
+  `SparkConnectionException`. UNAVAILABLE, INTERNAL and UNKNOWN are still retried. Before, up
+  to 8 exchanges with a 60 s deadline each could hold a call for minutes.
+
 ## [0.3.0-alpha.2] - 2026-10-24
 
 ### Added

@@ -25,6 +25,10 @@ namespace NSpark.Connection;
 ///   250 ms when the connection failed; any other failure ends authentication. The transport does
 ///   not retry the authentication service itself (a retried <c>verify_challenge</c> would re-send a
 ///   consumed challenge).</description></item>
+///   <item><description>The whole handshake, every exchange and wait included, has
+///   <see cref="AuthenticationBudget"/> (10 s, as in the reference SDK), so an unresponsive
+///   operator cannot keep every caller waiting on the shared authentication. A call past it fails
+///   with DEADLINE_EXCEEDED, which ends authentication.</description></item>
 ///   <item><description>Token expiry is the operators' time, so it is compared with their clock
 ///   (<see cref="ServerTimeSync"/>), not the local one.</description></item>
 ///   <item><description>A token the operator rejects is dropped with <see cref="Invalidate"/>, so the
@@ -46,6 +50,9 @@ internal sealed class SparkAuthenticator
 
     /// <summary>Wait before another exchange after a connection failure (250 ms, as in the reference SDK).</summary>
     internal TimeSpan ConnectionRetryDelay { get; init; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>The whole handshake's time, every exchange and wait included (10 s, as in the reference SDK).</summary>
+    internal TimeSpan AuthenticationBudget { get; init; } = TimeSpan.FromSeconds(10);
 
     private readonly ConcurrentDictionary<string, CachedToken> _cache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<CachedToken>>> _inFlight = new(StringComparer.Ordinal);
@@ -195,13 +202,14 @@ internal sealed class SparkAuthenticator
         && (error.Status.Detail.Contains("challenge expired", StringComparison.Ordinal)
             || error.Status.Detail.Contains("challenge reused", StringComparison.Ordinal));
 
-    /// <summary>The exchange failed on the way rather than on its content.</summary>
+    /// <summary>
+    /// The exchange failed on the way rather than on its content (the reference SDK's
+    /// <c>isConnectionError</c>). Not a deadline: past the budget, another exchange cannot help.
+    /// </summary>
     internal static bool IsConnectionFailure(RpcException error) => error.StatusCode is
         StatusCode.Unavailable or
         StatusCode.Internal or
-        StatusCode.Unknown or
-        StatusCode.Cancelled or
-        StatusCode.DeadlineExceeded;
+        StatusCode.Unknown;
 
     private static string MakeCacheKey(string soAddress, byte[] identityPubKey) =>
         $"{soAddress}:{Convert.ToHexString(identityPubKey)}";
@@ -230,7 +238,7 @@ internal sealed class SparkAuthenticator
         byte[] identityPubKey,
         string cacheKey)
     {
-        var fresh = await AuthenticateAsync(pool, soAddress, signer, identityPubKey).ConfigureAwait(false);
+        var fresh = await AuthenticateAsync(pool, soAddress, signer, identityPubKey, cacheKey).ConfigureAwait(false);
         EvictIfFull();
         _cache[cacheKey] = fresh;
         return fresh;
@@ -240,18 +248,20 @@ internal sealed class SparkAuthenticator
         GrpcConnectionPool pool,
         string soAddress,
         ISparkSigner signer,
-        byte[] identityPubKey)
+        byte[] identityPubKey,
+        string cacheKey)
     {
         using var activity = SparkActivitySource.Start(SparkActivitySource.Spans.SoAuthenticate);
         activity?.SetTag(SparkActivitySource.Tags.SoAddress, soAddress);
 
         var stopwatch = Stopwatch.StartNew();
+        var deadline = DateTime.UtcNow + AuthenticationBudget;
         RpcException? lastError = null;
         for (var attempt = 0; attempt < MaxAttempts; attempt++)
         {
             try
             {
-                var token = await ExchangeChallengeAsync(pool, soAddress, signer, identityPubKey).ConfigureAwait(false);
+                var token = await ExchangeChallengeAsync(pool, soAddress, signer, identityPubKey, cacheKey, deadline).ConfigureAwait(false);
                 stopwatch.Stop();
                 SparkMeter.SoRttMs.Record(stopwatch.Elapsed.TotalMilliseconds);
                 _logger.LogDebug(
@@ -268,7 +278,11 @@ internal sealed class SparkAuthenticator
             catch (RpcException rpc) when (IsConnectionFailure(rpc))
             {
                 lastError = rpc;
-                await Task.Delay(ConnectionRetryDelay).ConfigureAwait(false);
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining > TimeSpan.Zero)
+                {
+                    await Task.Delay(remaining < ConnectionRetryDelay ? remaining : ConnectionRetryDelay).ConfigureAwait(false);
+                }
             }
             catch (RpcException rpc)
             {
@@ -297,7 +311,9 @@ internal sealed class SparkAuthenticator
         GrpcConnectionPool pool,
         string soAddress,
         ISparkSigner signer,
-        byte[] identityPubKey)
+        byte[] identityPubKey,
+        string cacheKey,
+        DateTime deadline)
     {
         var authnClient = pool.GetAuthnClient(soAddress);
 
@@ -306,7 +322,8 @@ internal sealed class SparkAuthenticator
             new GetChallengeRequest
             {
                 PublicKey = ByteString.CopyFrom(identityPubKey),
-            }).ConfigureAwait(false);
+            },
+            deadline: deadline).ConfigureAwait(false);
 
         // Step 2: Sign the challenge.
         var challengeBytes = challengeResponse.ProtectedChallenge.Challenge.ToByteArray();
@@ -320,7 +337,8 @@ internal sealed class SparkAuthenticator
                 ProtectedChallenge = challengeResponse.ProtectedChallenge,
                 Signature = ByteString.CopyFrom(signature),
                 PublicKey = ByteString.CopyFrom(identityPubKey),
-            }).ConfigureAwait(false);
+            },
+            deadline: deadline).ConfigureAwait(false);
 
         var expiresAt = DateTimeOffset.FromUnixTimeSeconds(verifyResponse.ExpirationTimestamp);
         return new CachedToken(verifyResponse.SessionToken, expiresAt, DateTime.UtcNow.Ticks);

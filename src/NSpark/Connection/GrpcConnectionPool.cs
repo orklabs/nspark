@@ -184,13 +184,40 @@ internal sealed class GrpcConnectionPool : IDisposable
         },
     };
 
+    /// <summary>Idle time before a connection is pinged: operators refuse pings more often than every 20 s.</summary>
+    internal static readonly TimeSpan KeepAlivePingDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a ping may go unanswered before the connection is dropped.</summary>
+    internal static readonly TimeSpan KeepAlivePingTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>The HTTP/2 window a response stream may fill before the operator waits for this client.</summary>
+    internal const int Http2StreamWindowBytes = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// The handler one channel sends over, as the reference SDK configures its channels. Without
+    /// keepalive pings a connection a NAT or load balancer dropped silently is noticed only at a
+    /// call's deadline; pings every 30 s, answered within 10 s, notice it within 40 s, idle or
+    /// not. A 16 MB stream window lets a multi-megabyte response through on a slow link before an
+    /// operator's stall detector resets it. Extra HTTP/2 connections open once one is full.
+    /// </summary>
+    internal static SocketsHttpHandler CreateHttpHandler() => new()
+    {
+        KeepAlivePingDelay = KeepAlivePingDelay,
+        KeepAlivePingTimeout = KeepAlivePingTimeout,
+        KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always,
+        EnableMultipleHttp2Connections = true,
+        InitialHttp2StreamWindowSize = Http2StreamWindowBytes,
+    };
+
     private GrpcChannelOptions CreateChannelOptions(int maxMessageBytes) => new()
     {
         MaxReceiveMessageSize = maxMessageBytes,
         MaxSendMessageSize = maxMessageBytes,
         ServiceConfig = CreateServiceConfig(),
-        HttpHandler = _httpHandler,
-        DisposeHttpClient = false,
+
+        // Each channel owns its handler and disposes it; a test's handler is shared and kept.
+        HttpHandler = _httpHandler ?? CreateHttpHandler(),
+        DisposeHttpClient = _httpHandler is null,
     };
 
     /// <summary>The call invoker for an operator, with the transport interceptor applied.</summary>
