@@ -167,6 +167,8 @@ operator stand-in and, where no funds move, against mainnet:
   - that it pays at least the amount less the fee.
 
   Static deposit refunds refuse these addresses.
+- **Refresh tokens.** `SparkOptions.RequestRefreshToken`: a session that expires is renewed
+  without an identity-key signature.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,

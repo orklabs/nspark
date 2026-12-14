@@ -62,6 +62,12 @@ internal sealed class FakeOperatorState
     private readonly Func<string, bool> _rejects;
     private readonly List<string> _issuedTokens = [];
     private readonly Queue<Status> _verifyFailures = new();
+    private readonly List<bool> _refreshTokenRequests = [];
+    private readonly List<(string Token, string AttemptId)> _refreshRedemptions = [];
+    private readonly Dictionary<string, string?> _refreshTokens = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RefreshSessionResponse> _refreshAnswers = new(StringComparer.Ordinal);
+    private readonly Queue<Status> _refreshFailures = new();
+    private int _lostRefreshAnswers;
     private readonly List<string> _calls = [];
     private readonly List<(string Method, string? Timeout)> _timeouts = [];
     private readonly List<PreimageRequestWithTransfer> _heldSends = [];
@@ -205,6 +211,100 @@ internal sealed class FakeOperatorState
 
     /// <summary>Every <c>query_htlc</c> request, in order.</summary>
     public IReadOnlyList<QueryHtlcRequest> HtlcQueries => Snapshot(_htlcQueries);
+
+    /// <summary>Whether each <c>verify_challenge</c> asked for a refresh token, in order.</summary>
+    public IReadOnlyList<bool> RefreshTokenRequests => Snapshot(_refreshTokenRequests);
+
+    /// <summary>Every <c>refresh_session</c> call's refresh token and attempt id, in order.</summary>
+    public IReadOnlyList<(string Token, string AttemptId)> RefreshRedemptions => Snapshot(_refreshRedemptions);
+
+    /// <summary>The errors the next <c>refresh_session</c> calls fail with before anything is redeemed, in order.</summary>
+    public void FailNextRefreshes(params Status[] errors)
+    {
+        lock (_gate)
+        {
+            _refreshFailures.Clear();
+            foreach (var error in errors)
+            {
+                _refreshFailures.Enqueue(error);
+            }
+        }
+    }
+
+    /// <summary>How many of the next redemptions commit the rotation and then lose the answer (UNAVAILABLE).</summary>
+    public int LoseRefreshAnswers
+    {
+        get { lock (_gate) { return _lostRefreshAnswers; } }
+        set { lock (_gate) { _lostRefreshAnswers = value; } }
+    }
+
+    internal void RecordRefreshTokenRequest(bool requested)
+    {
+        lock (_gate)
+        {
+            _refreshTokenRequests.Add(requested);
+        }
+    }
+
+    internal string IssueRefreshToken()
+    {
+        lock (_gate)
+        {
+            var token = $"refresh-{_refreshTokens.Count + 1}";
+            _refreshTokens[token] = null;
+            return token;
+        }
+    }
+
+    /// <summary>
+    /// Redeem a refresh token as an operator does: once, for a new session and a new refresh
+    /// token; a replay of the attempt that redeemed it gets the same answer; any other reuse is
+    /// read as theft and revokes every refresh token issued.
+    /// </summary>
+    internal (RefreshSessionResponse? Answer, Status? Error) RedeemRefresh(string token, string attemptId)
+    {
+        lock (_gate)
+        {
+            _refreshRedemptions.Add((token, attemptId));
+            if (_refreshFailures.Count > 0)
+            {
+                return (null, _refreshFailures.Dequeue());
+            }
+
+            if (!_refreshTokens.TryGetValue(token, out var redeemedBy))
+            {
+                return (null, new Status(StatusCode.Unauthenticated, "unknown refresh token"));
+            }
+
+            if (redeemedBy is not null)
+            {
+                if (redeemedBy == attemptId && _refreshAnswers.TryGetValue(attemptId, out var replay))
+                {
+                    return (replay, null);
+                }
+
+                _refreshTokens.Clear();
+                return (null, new Status(StatusCode.Unauthenticated, "refresh token reused; lineage revoked"));
+            }
+
+            var answer = new RefreshSessionResponse
+            {
+                SessionToken = IssueToken(),
+                Expiration = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(Now.AddHours(1)),
+                RefreshToken = IssueRefreshToken(),
+                RefreshTokenExpiration = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(Now.AddDays(30)),
+            };
+            _refreshTokens[token] = attemptId;
+            _refreshAnswers[attemptId] = answer;
+            if (_lostRefreshAnswers > 0)
+            {
+                _lostRefreshAnswers--;
+                return (null, new Status(StatusCode.Unavailable, "the answer was lost"));
+            }
+
+            return (answer, null);
+        }
+    }
 
     /// <summary>The errors the next <c>verify_challenge</c> calls fail with, in order.</summary>
     public void FailNextVerifications(params Status[] errors)
@@ -653,11 +753,27 @@ internal sealed class FakeOperatorHandler : HttpMessageHandler
                     return Error(failure);
                 }
 
-                return Ok(new VerifyChallengeResponse
+                var verify = VerifyChallengeRequest.Parser.ParseFrom(payload);
+                _state.RecordRefreshTokenRequest(verify.RequestRefreshToken);
+                var verified = new VerifyChallengeResponse
                 {
                     SessionToken = _state.IssueToken(),
                     ExpirationTimestamp = _state.Now.AddHours(1).ToUnixTimeSeconds(),
-                });
+                };
+                if (verify.RequestRefreshToken)
+                {
+                    verified.RefreshToken = _state.IssueRefreshToken();
+                    verified.RefreshTokenExpiration = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(_state.Now.AddDays(30));
+                }
+
+                return Ok(verified);
+            case "refresh_session":
+            {
+                var refresh = RefreshSessionRequest.Parser.ParseFrom(payload);
+                var (answer, error) = _state.RedeemRefresh(refresh.RefreshToken, refresh.RefreshAttemptId);
+                return error is { } failed ? Error(failed) : Ok(answer!);
+            }
+
             default:
                 return Error(new Status(StatusCode.Unimplemented, $"the fake operator does not implement {method}"));
         }

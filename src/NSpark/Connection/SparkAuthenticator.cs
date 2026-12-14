@@ -33,6 +33,13 @@ namespace NSpark.Connection;
 ///   (<see cref="ServerTimeSync"/>), not the local one.</description></item>
 ///   <item><description>A token the operator rejects is dropped with <see cref="Invalidate"/>, so the
 ///   next call authenticates again.</description></item>
+///   <item><description>With refresh tokens on (<see cref="SparkOptions.RequestRefreshToken"/>),
+///   each sign-in asks for one, and an expired or rejected session is renewed by redeeming it
+///   (<c>refresh_session</c>) before any challenge is signed. Each token is redeemed once and
+///   replaced. A redemption whose outcome is unknown is retried with the same attempt id, which
+///   the operator answers idempotently within its grace period (a fresh id would read as token
+///   theft and revoke the lineage); one rejected as UNAUTHENTICATED drops the token. Any failure
+///   falls back to the signed handshake. Refresh tokens are held in memory only.</description></item>
 /// </list>
 /// The cache is capped at <see cref="DefaultMaxCacheEntries"/> entries and evicts the least recently
 /// used tokens when full.
@@ -54,16 +61,36 @@ internal sealed class SparkAuthenticator
     /// <summary>The whole handshake's time, every exchange and wait included (10 s, as in the reference SDK).</summary>
     internal TimeSpan AuthenticationBudget { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>Redemptions of one refresh token tried when the connection fails, with the same attempt id (3, as in the reference SDK).</summary>
+    public const int RefreshTransportAttempts = 3;
+
+    /// <summary>
+    /// How long a redemption whose outcome is unknown may be replayed (30 s, as in the reference
+    /// SDK): well inside the operator's grace period (a minute by default), past which a replay is
+    /// token reuse and revokes the lineage.
+    /// </summary>
+    internal TimeSpan AmbiguousRefreshWindow { get; init; } = TimeSpan.FromSeconds(30);
+
     private readonly ConcurrentDictionary<string, CachedToken> _cache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<CachedToken>>> _inFlight = new(StringComparer.Ordinal);
     private readonly ILogger<SparkAuthenticator> _logger;
     private readonly int _maxCacheEntries;
     private readonly TimeSpan _refreshBuffer;
     private readonly ServerTimeSync _clock;
+    private readonly bool _requestRefreshToken;
+    private readonly ConcurrentDictionary<string, RefreshCredential> _refreshCredentials = new(StringComparer.Ordinal);
 
     private sealed record CachedToken(string Token, DateTimeOffset ExpiresAt, long LastUsedTicks);
 
-    /// <inheritdoc cref="SparkAuthenticator(ILogger{SparkAuthenticator}, int, TimeSpan?, ServerTimeSync?)"/>
+    /// <summary>A refresh token the operator issued with a session, redeemable once for the next one.</summary>
+    /// <param name="Token">The refresh token.</param>
+    /// <param name="AttemptId">Reused by every retry of one redemption.</param>
+    /// <param name="ExpiresAt">The operator's expiry for it, compared with its clock.</param>
+    /// <param name="AmbiguousSince">When a redemption's outcome became unknown (a <see cref="Stopwatch"/> timestamp, which keeps counting through clock changes).</param>
+    /// <param name="AmbiguousSinceWall">The same moment by the wall clock, which keeps counting while the machine sleeps.</param>
+    private sealed record RefreshCredential(string Token, string AttemptId, DateTimeOffset ExpiresAt, long? AmbiguousSince = null, DateTime? AmbiguousSinceWall = null);
+
+    /// <inheritdoc cref="SparkAuthenticator(ILogger{SparkAuthenticator}, int, TimeSpan?, ServerTimeSync?, bool)"/>
     public SparkAuthenticator()
         : this(NullLogger<SparkAuthenticator>.Instance, DefaultMaxCacheEntries, DefaultRefreshBuffer)
     {
@@ -76,12 +103,15 @@ internal sealed class SparkAuthenticator
     /// <param name="maxCacheEntries">Soft cap on cached tokens; LRU-evicted on overflow.</param>
     /// <param name="refreshBuffer">How long before expiration to force a refresh.</param>
     /// <param name="clock">The operators' clock token expiry is compared with.</param>
+    /// <param name="requestRefreshToken">Ask for refresh tokens and renew sessions with them (<see cref="SparkOptions.RequestRefreshToken"/>).</param>
     public SparkAuthenticator(
         ILogger<SparkAuthenticator> logger,
         int maxCacheEntries = DefaultMaxCacheEntries,
         TimeSpan? refreshBuffer = null,
-        ServerTimeSync? clock = null)
+        ServerTimeSync? clock = null,
+        bool requestRefreshToken = false)
     {
+        _requestRefreshToken = requestRefreshToken;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _maxCacheEntries = maxCacheEntries > 0
             ? maxCacheEntries
@@ -192,9 +222,13 @@ internal sealed class SparkAuthenticator
     }
 
     /// <summary>
-    /// Drop every cached token (for example on signer rotation or shutdown).
+    /// Drop every cached token, refresh tokens included (for example on signer rotation or shutdown).
     /// </summary>
-    public void ClearCache() => _cache.Clear();
+    public void ClearCache()
+    {
+        _cache.Clear();
+        _refreshCredentials.Clear();
+    }
 
     /// <summary>The operator refused the challenge as expired or already used; a fresh one will do.</summary>
     internal static bool IsStaleChallenge(RpcException error) =>
@@ -256,6 +290,19 @@ internal sealed class SparkAuthenticator
 
         var stopwatch = Stopwatch.StartNew();
         var deadline = DateTime.UtcNow + AuthenticationBudget;
+
+        // Redeeming a refresh token costs no signature, which for a remotely signing identity key
+        // is the point. Any failure falls through to the signed handshake.
+        if (_requestRefreshToken && await TryRefreshAsync(pool, soAddress, cacheKey, deadline).ConfigureAwait(false) is { } refreshed)
+        {
+            _logger.LogDebug(
+                LogEvents.AuthTokenRefreshed,
+                "Renewed the session with signing operator {SoAddress} with a refresh token; expires at {ExpiresAt}.",
+                soAddress,
+                refreshed.ExpiresAt);
+            return refreshed;
+        }
+
         RpcException? lastError = null;
         for (var attempt = 0; attempt < MaxAttempts; attempt++)
         {
@@ -307,7 +354,98 @@ internal sealed class SparkAuthenticator
         return SparkConnectionException.FromRpc("so.authenticate", soAddress, rpc);
     }
 
-    private static async Task<CachedToken> ExchangeChallengeAsync(
+    /// <summary>
+    /// Redeem this operator's refresh token for a session, or <c>null</c> when none is held, it
+    /// has expired, or the redemption fails: the caller then signs a challenge.
+    /// </summary>
+    private async Task<CachedToken?> TryRefreshAsync(GrpcConnectionPool pool, string soAddress, string cacheKey, DateTime deadline)
+    {
+        if (!_refreshCredentials.TryGetValue(cacheKey, out var credential) || credential.ExpiresAt <= _clock.ServerNow)
+        {
+            return null;
+        }
+
+        // Replayed past the operator's grace period, an attempt of unknown outcome is token reuse
+        // and revokes the lineage, so it is dropped rather than retried.
+        if (credential.AmbiguousSince is { } since
+            && (Stopwatch.GetElapsedTime(since) > AmbiguousRefreshWindow
+                || (DateTime.UtcNow - credential.AmbiguousSinceWall!.Value).Duration() > AmbiguousRefreshWindow))
+        {
+            _refreshCredentials.TryRemove(new KeyValuePair<string, RefreshCredential>(cacheKey, credential));
+            return null;
+        }
+
+        var authnClient = pool.GetAuthnClient(soAddress);
+        for (var attempt = 0; attempt < RefreshTransportAttempts; attempt++)
+        {
+            try
+            {
+                var response = await authnClient.refresh_sessionAsync(
+                    new RefreshSessionRequest { RefreshToken = credential.Token, RefreshAttemptId = credential.AttemptId },
+                    deadline: deadline).ConfigureAwait(false);
+                StoreRefreshCredential(cacheKey, response.RefreshToken, response.RefreshTokenExpiration);
+                if (string.IsNullOrEmpty(response.SessionToken) || response.Expiration is null)
+                {
+                    return null;
+                }
+
+                return new CachedToken(response.SessionToken, response.Expiration.ToDateTimeOffset(), DateTime.UtcNow.Ticks);
+            }
+            catch (RpcException rpc) when (IsConnectionFailure(rpc))
+            {
+                // The same attempt id again: the operator answers a replay idempotently.
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    break;
+                }
+
+                await Task.Delay(remaining < ConnectionRetryDelay ? remaining : ConnectionRetryDelay).ConfigureAwait(false);
+            }
+            catch (RpcException rpc) when (rpc.StatusCode == StatusCode.Unauthenticated)
+            {
+                _refreshCredentials.TryRemove(new KeyValuePair<string, RefreshCredential>(cacheKey, credential));
+                _logger.LogDebug("Signing operator {SoAddress} rejected the refresh token ({Detail}); signing a challenge instead.", soAddress, rpc.Status.Detail);
+                return null;
+            }
+            catch (RpcException rpc)
+            {
+                // Anything but a rejection may mean the rotation committed: keep the token and its
+                // attempt id for one idempotent retry.
+                _logger.LogDebug("Renewing the session with signing operator {SoAddress} failed ({Detail}); signing a challenge instead.", soAddress, rpc.Status.Detail);
+                MarkRefreshAmbiguous(cacheKey, credential);
+                return null;
+            }
+        }
+
+        MarkRefreshAmbiguous(cacheKey, credential);
+        return null;
+    }
+
+    /// <summary>Keep the token for an idempotent retry; the window runs from the first unknown outcome, not the latest.</summary>
+    private void MarkRefreshAmbiguous(string cacheKey, RefreshCredential credential)
+    {
+        if (credential.AmbiguousSince is null)
+        {
+            _refreshCredentials.TryUpdate(
+                cacheKey, credential with { AmbiguousSince = Stopwatch.GetTimestamp(), AmbiguousSinceWall = DateTime.UtcNow }, credential);
+        }
+    }
+
+    /// <summary>Hold the operator's new refresh token, with a fresh attempt id; none, or one without an expiry, drops the old one.</summary>
+    private void StoreRefreshCredential(string cacheKey, string? token, Google.Protobuf.WellKnownTypes.Timestamp? expiration)
+    {
+        if (string.IsNullOrEmpty(token) || expiration is null)
+        {
+            _refreshCredentials.TryRemove(cacheKey, out _);
+            return;
+        }
+
+        var attemptId = new Guid(Services.SparkInvoiceService.NewInvoiceId(DateTimeOffset.UtcNow), bigEndian: true).ToString();
+        _refreshCredentials[cacheKey] = new RefreshCredential(token, attemptId, expiration.ToDateTimeOffset());
+    }
+
+    private async Task<CachedToken> ExchangeChallengeAsync(
         GrpcConnectionPool pool,
         string soAddress,
         ISparkSigner signer,
@@ -337,8 +475,13 @@ internal sealed class SparkAuthenticator
                 ProtectedChallenge = challengeResponse.ProtectedChallenge,
                 Signature = ByteString.CopyFrom(signature),
                 PublicKey = ByteString.CopyFrom(identityPubKey),
+                RequestRefreshToken = _requestRefreshToken,
             },
             deadline: deadline).ConfigureAwait(false);
+        if (_requestRefreshToken)
+        {
+            StoreRefreshCredential(cacheKey, verifyResponse.RefreshToken, verifyResponse.RefreshTokenExpiration);
+        }
 
         var expiresAt = DateTimeOffset.FromUnixTimeSeconds(verifyResponse.ExpirationTimestamp);
         return new CachedToken(verifyResponse.SessionToken, expiresAt, DateTime.UtcNow.Ticks);

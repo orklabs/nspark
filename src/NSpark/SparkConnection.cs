@@ -82,7 +82,8 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
             httpHandler: operatorHandler);
         _authenticator = new SparkAuthenticator(
             loggerFactory.CreateLogger<SparkAuthenticator>(),
-            clock: _timeSync);
+            clock: _timeSync,
+            requestRefreshToken: _options.RequestRefreshToken);
         _sspAuthenticator = new SspAuthenticator(_httpClient, _options.SspUrl);
 
         _logger.LogInformation(

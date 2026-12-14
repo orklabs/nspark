@@ -54,6 +54,16 @@ public sealed class SparkOptions
     public string SspUrl { get; set; } = DefaultSspUrl;
 
     /// <summary>
+    /// Ask the signing operators for a refresh token at each sign-in, the reference SDK's
+    /// <c>requestRefreshToken</c>. A session that expires, or that an operator rejects, is then
+    /// renewed by redeeming the token, with no identity-key signature: what matters when the
+    /// identity key signs remotely or slowly (an HSM, a hardware wallet, a co-signer). Each token is
+    /// redeemed once and replaced, and is held in memory only. Off by default, as in the reference
+    /// SDK: the operators then keep no rotation lineage for the identity.
+    /// </summary>
+    public bool RequestRefreshToken { get; set; }
+
+    /// <summary>
     /// The SSP's identity public key (hex): the receiver of every transfer to the SSP — Lightning
     /// sends, leaf swaps, cooperative exits. <c>null</c> (the default) uses the default SSP's key
     /// for the <see cref="Network"/>, but only while <see cref="SspUrl"/> is the default SSP: a

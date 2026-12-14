@@ -29,6 +29,9 @@ public sealed class SparkOptions
     public ulong ExpectedWithdrawBondSats { get; set; } = 10_000;
     public ulong ExpectedWithdrawRelativeBlockLocktime { get; set; } = 1_000;
 
+    // Opt-in features of the reference SDK, all off by default.
+    public bool RequestRefreshToken { get; set; }
+
     public static string GetSspIdentityPublicKey(SparkNetwork network);
     public static SigningOperatorConfig[] GetDefaultOperators(SparkNetwork network);
     public static uint DefaultSigningThreshold(int operatorCount);
@@ -236,6 +239,23 @@ refuse other values than their network's. Token transactions
 sends: one `broadcast_transaction` call signed over the protohash of the
 partial transaction. The final transaction the operators answer with is
 checked to be the one signed, and its protohash is returned.
+
+### `RequestRefreshToken`
+
+- Type: `bool`
+- Default: `false`, as in the reference SDK
+
+Asks each signing operator for a refresh token at sign-in. When a session expires, or an
+operator rejects it, NSpark renews the session by redeeming that token, with no identity-key
+signature. This helps when the identity key signs remotely or slowly, for example in an HSM,
+a hardware wallet or with a co-signer.
+
+- Each token is redeemed once and replaced by a new one.
+- Tokens are held in memory only.
+- A redemption cut off by a connection failure is retried with the same attempt id, so the
+  operator can match it to the first try.
+- If the operator refuses the token, NSpark drops it and signs in with a signature.
+- `ClearCache` drops tokens along with sessions.
 
 ## Static helpers
 

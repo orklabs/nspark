@@ -1049,6 +1049,63 @@ public class ReferenceFeatureIntegrationTests
         Assert.ThrowsAsync<SparkConfigurationException>(() => wallet.GetFeeQuoteAsync([leaf.Id], Address("sprt"), ct));
     }
 
+    [Test]
+    [CancelAfter(120_000)]
+    public async Task With_refresh_tokens_the_coordinator_renews_a_dropped_session_without_a_signature(CancellationToken ct)
+    {
+        using var client = new SparkConnection(
+            Options.Create(new SparkOptions { Network = SparkNetwork.Mainnet, RequestRefreshToken = true }),
+            new HttpClient());
+        var plain = await client.CreateWalletAsync(TestSecrets.MnemonicA, account: IdleAccount, ct: ct);
+        var counting = SignatureCounter.Wrap(plain.Signer);
+        var wallet = await client.CreateWalletAsync(counting, ct);
+
+        await wallet.GetLeavesAsync(ct);
+        var signed = SignatureCounter.Count(counting);
+        var first = await client.Authenticator.GetTokenAsync(client.Pool, wallet.CoordinatorAddress, counting, wallet.IdentityPublicKey, ct);
+        client.Authenticator.Invalidate(wallet.CoordinatorAddress, wallet.IdentityPublicKey, first);
+
+        await wallet.GetLeavesAsync(ct);
+        var second = await client.Authenticator.GetTokenAsync(client.Pool, wallet.CoordinatorAddress, counting, wallet.IdentityPublicKey, ct);
+        TestContext.Out.WriteLine($"{signed} identity signature(s) to sign in; after the session was dropped, {SignatureCounter.Count(counting) - signed} more, and a new session: {second != first}");
+        Assert.That(second, Is.Not.EqualTo(first));
+        Assert.That(SignatureCounter.Count(counting), Is.EqualTo(signed), "the session was renewed with the refresh token, not a signed challenge");
+    }
+
+    /// <summary>Counts identity-key signatures, delegating everything to the signer it wraps.</summary>
+    public class SignatureCounter : System.Reflection.DispatchProxy
+    {
+        private NSpark.Signer.ISparkSigner _inner = null!;
+        private int _signatures;
+
+        public static NSpark.Signer.ISparkSigner Wrap(NSpark.Signer.ISparkSigner inner)
+        {
+            var proxy = Create<NSpark.Signer.ISparkSigner, SignatureCounter>();
+            ((SignatureCounter)(object)proxy)._inner = inner;
+            return proxy;
+        }
+
+        public static int Count(NSpark.Signer.ISparkSigner proxy) => Volatile.Read(ref ((SignatureCounter)(object)proxy)._signatures);
+
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == nameof(NSpark.Signer.ISparkSigner.SignWithIdentityKeyAsync))
+            {
+                Interlocked.Increment(ref _signatures);
+            }
+
+            try
+            {
+                return targetMethod.Invoke(_inner, args);
+            }
+            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+        }
+    }
+
     /// <summary>NSPK, the test token wallet A issued.</summary>
     private async Task<string> NspkAsync(CancellationToken ct)
     {
