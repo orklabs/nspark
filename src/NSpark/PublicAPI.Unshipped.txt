@@ -2152,3 +2152,67 @@ NSpark.SparkOptions.RequestRefreshToken.get -> bool
 NSpark.SparkOptions.RequestRefreshToken.set -> void
 NSpark.SparkOptions.VerifyClaimDecompositionAttestations.get -> bool
 NSpark.SparkOptions.VerifyClaimDecompositionAttestations.set -> void
+NSpark.Models.SparkExitChain
+NSpark.Models.SparkExitChain.<Clone>$() -> NSpark.Models.SparkExitChain!
+NSpark.Models.SparkExitChain.Deconstruct(out string! LeafId, out System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkExitPackage!>! Packages) -> void
+NSpark.Models.SparkExitChain.Equals(NSpark.Models.SparkExitChain? other) -> bool
+NSpark.Models.SparkExitChain.LeafId.get -> string!
+NSpark.Models.SparkExitChain.LeafId.init -> void
+NSpark.Models.SparkExitChain.Packages.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkExitPackage!>!
+NSpark.Models.SparkExitChain.Packages.init -> void
+NSpark.Models.SparkExitChain.SparkExitChain(string! LeafId, System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkExitPackage!>! Packages) -> void
+NSpark.Models.SparkExitFundingUtxo
+NSpark.Models.SparkExitFundingUtxo.<Clone>$() -> NSpark.Models.SparkExitFundingUtxo!
+NSpark.Models.SparkExitFundingUtxo.Deconstruct(out string! Txid, out int Vout, out long ValueSats, out string! ScriptHex, out string! PublicKeyHex) -> void
+NSpark.Models.SparkExitFundingUtxo.Equals(NSpark.Models.SparkExitFundingUtxo? other) -> bool
+NSpark.Models.SparkExitFundingUtxo.PublicKeyHex.get -> string!
+NSpark.Models.SparkExitFundingUtxo.PublicKeyHex.init -> void
+NSpark.Models.SparkExitFundingUtxo.ScriptHex.get -> string!
+NSpark.Models.SparkExitFundingUtxo.ScriptHex.init -> void
+NSpark.Models.SparkExitFundingUtxo.SparkExitFundingUtxo(string! Txid, int Vout, long ValueSats, string! ScriptHex, string! PublicKeyHex) -> void
+NSpark.Models.SparkExitFundingUtxo.Txid.get -> string!
+NSpark.Models.SparkExitFundingUtxo.Txid.init -> void
+NSpark.Models.SparkExitFundingUtxo.ValueSats.get -> long
+NSpark.Models.SparkExitFundingUtxo.ValueSats.init -> void
+NSpark.Models.SparkExitFundingUtxo.Vout.get -> int
+NSpark.Models.SparkExitFundingUtxo.Vout.init -> void
+NSpark.Models.SparkExitPackage
+NSpark.Models.SparkExitPackage.<Clone>$() -> NSpark.Models.SparkExitPackage!
+NSpark.Models.SparkExitPackage.Deconstruct(out string! NodeId, out NSpark.Models.SparkExitTransactionKind Kind, out string! TransactionHex, out string! Txid, out uint? RelativeTimelockBlocks, out string! FeeBumpPsbtHex, out long FeeSats) -> void
+NSpark.Models.SparkExitPackage.Equals(NSpark.Models.SparkExitPackage? other) -> bool
+NSpark.Models.SparkExitPackage.FeeBumpPsbtHex.get -> string!
+NSpark.Models.SparkExitPackage.FeeBumpPsbtHex.init -> void
+NSpark.Models.SparkExitPackage.FeeSats.get -> long
+NSpark.Models.SparkExitPackage.FeeSats.init -> void
+NSpark.Models.SparkExitPackage.Kind.get -> NSpark.Models.SparkExitTransactionKind
+NSpark.Models.SparkExitPackage.Kind.init -> void
+NSpark.Models.SparkExitPackage.NodeId.get -> string!
+NSpark.Models.SparkExitPackage.NodeId.init -> void
+NSpark.Models.SparkExitPackage.RelativeTimelockBlocks.get -> uint?
+NSpark.Models.SparkExitPackage.RelativeTimelockBlocks.init -> void
+NSpark.Models.SparkExitPackage.SparkExitPackage(string! NodeId, NSpark.Models.SparkExitTransactionKind Kind, string! TransactionHex, string! Txid, uint? RelativeTimelockBlocks, string! FeeBumpPsbtHex, long FeeSats) -> void
+NSpark.Models.SparkExitPackage.TransactionHex.get -> string!
+NSpark.Models.SparkExitPackage.TransactionHex.init -> void
+NSpark.Models.SparkExitPackage.Txid.get -> string!
+NSpark.Models.SparkExitPackage.Txid.init -> void
+NSpark.Models.SparkExitTransactionKind
+NSpark.Models.SparkExitTransactionKind.Node = 0 -> NSpark.Models.SparkExitTransactionKind
+NSpark.Models.SparkExitTransactionKind.Refund = 1 -> NSpark.Models.SparkExitTransactionKind
+NSpark.Services.UnilateralExit
+const NSpark.Services.UnilateralExit.MinimumChangeSats = 546 -> long
+override NSpark.Models.SparkExitChain.Equals(object? obj) -> bool
+override NSpark.Models.SparkExitChain.GetHashCode() -> int
+override NSpark.Models.SparkExitChain.ToString() -> string!
+override NSpark.Models.SparkExitFundingUtxo.Equals(object? obj) -> bool
+override NSpark.Models.SparkExitFundingUtxo.GetHashCode() -> int
+override NSpark.Models.SparkExitFundingUtxo.ToString() -> string!
+override NSpark.Models.SparkExitPackage.Equals(object? obj) -> bool
+override NSpark.Models.SparkExitPackage.GetHashCode() -> int
+override NSpark.Models.SparkExitPackage.ToString() -> string!
+static NSpark.Models.SparkExitChain.operator !=(NSpark.Models.SparkExitChain? left, NSpark.Models.SparkExitChain? right) -> bool
+static NSpark.Models.SparkExitChain.operator ==(NSpark.Models.SparkExitChain? left, NSpark.Models.SparkExitChain? right) -> bool
+static NSpark.Models.SparkExitFundingUtxo.operator !=(NSpark.Models.SparkExitFundingUtxo? left, NSpark.Models.SparkExitFundingUtxo? right) -> bool
+static NSpark.Models.SparkExitFundingUtxo.operator ==(NSpark.Models.SparkExitFundingUtxo? left, NSpark.Models.SparkExitFundingUtxo? right) -> bool
+static NSpark.Models.SparkExitPackage.operator !=(NSpark.Models.SparkExitPackage? left, NSpark.Models.SparkExitPackage? right) -> bool
+static NSpark.Models.SparkExitPackage.operator ==(NSpark.Models.SparkExitPackage? left, NSpark.Models.SparkExitPackage? right) -> bool
+static NSpark.Services.UnilateralExit.BuildFeeBumpPackages(NSpark.Models.SparkRecoverySnapshot! snapshot, System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkExitFundingUtxo!>! fundingUtxos, decimal feeRateSatPerVbyte, System.Collections.Generic.IReadOnlyCollection<string!>? leafIds = null, System.Collections.Generic.IReadOnlySet<string!>? broadcastTxids = null) -> System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkExitChain!>!

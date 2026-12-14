@@ -148,7 +148,7 @@ NSpark targets a **1.0.0** release on NuGet. Until then, versions are published 
 | Spark-to-Spark transfers | ✅ |
 | Tokens (V3 transactions) | ✅ |
 | Self-healing event stream | ✅ |
-| Unilateral-exit recovery snapshots | ✅ |
+| Unilateral-exit recovery snapshots and fee-bump packages | ✅ |
 | Leaf renewal & consolidation | ✅ |
 | FROST signing via Rust UniFFI | ✅ |
 | OpenTelemetry tracing + metrics | ✅ |

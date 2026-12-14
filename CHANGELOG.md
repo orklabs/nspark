@@ -180,6 +180,15 @@ operator stand-in and, where no funds move, against mainnet:
   wallet's next read, which uses the same attestations.
 - **Partner attribution.** `SparkOptions.PartnerJwtProvider` sends a Lightspark partner token
   with static deposit quotes and claims.
+- **Unilateral exit packages.** `UnilateralExit.BuildFeeBumpPackages(snapshot, fundingUtxos,
+  feeRate, leafIds, broadcastTxids)` builds each leaf's exit chain from a recovery snapshot,
+  root first. Each transaction gets a CPFP child as an unsigned PSBT, spending its ephemeral
+  anchor and a P2WPKH funding UTXO. Nothing is broadcast. It differs from the reference SDK in
+  four ways, all listed in [`recovery.md`](docs/recovery.md#executing-a-unilateral-exit):
+  - it takes the txids already broadcast instead of asking mempool.space;
+  - it still packages a leaf's refund after the node transaction is broadcast;
+  - it refuses change below dust;
+  - it refuses a refund without an anchor.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,

@@ -26,6 +26,19 @@ internal static class TimelockHelper
     /// <summary>nSequence of the first input of a raw Bitcoin transaction (where Spark keeps leaf timelocks).</summary>
     internal static uint ParseSequence(byte[] rawTx) => RawTransaction.Parse(rawTx, "leaf tx").FirstInputSequence;
 
+    /// <summary>BIP-68's disable flag: a sequence with it set carries no relative timelock.</summary>
+    internal const uint SequenceLockDisableFlag = 1u << 31;
+
+    /// <summary>
+    /// The relative timelock, in blocks, of a raw transaction's first input; null when its
+    /// sequence carries none (BIP-68's disable flag), as a tree's inner nodes' do.
+    /// </summary>
+    internal static uint? RelativeTimelock(byte[] rawTx)
+    {
+        var sequence = ParseSequence(rawTx);
+        return (sequence & SequenceLockDisableFlag) != 0 ? null : sequence & 0xFFFF;
+    }
+
     /// <summary>
     /// A refund timelock rounded down to the 100-block interval. The operators validate every
     /// successor refund against the rounded value (<c>RoundDownToTimelockInterval</c>), so a leaf

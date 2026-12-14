@@ -143,11 +143,83 @@ smaller bundle.
 
 ## Executing a unilateral exit
 
-NSpark deliberately captures the exit *inputs* rather than broadcasting exit
-packages itself (CPFP fee-bumping, package relay, and timelock sweeps are an
-operational pipeline of their own). A snapshot plus the seed phrase is a
-complete exit kit for external tooling such as
-[blinkbitcoin/spark-unilateral-exit](https://github.com/blinkbitcoin/spark-unilateral-exit):
-plan → package (with a fee-funding UTXO) → broadcast → wait out the CSV
-timelocks → sweep. Budget roughly one transaction chain per leaf — which is
-why consolidation runs first.
+A unilateral exit puts each leaf's chain of pre-signed transactions on chain. The chain runs
+from the tree root to the leaf, then the leaf's refund pays its value to the wallet's identity
+key after a relative timelock. The node transactions pay no fee. Each one carries a zero-value
+ephemeral anchor, so it can only be broadcast as a package together with a child that spends
+the anchor and pays the fee for both (CPFP; this needs package relay, as in Bitcoin Core 28 and
+later).
+
+`UnilateralExit.BuildFeeBumpPackages` builds those packages from a recovery snapshot. It runs
+offline: it signs nothing it does not own and broadcasts nothing.
+
+```csharp
+using NSpark.Models;
+using NSpark.Services;
+
+var snapshot = await wallet.GetRecoverySnapshotAsync();   // or the last snapshot you stored
+
+// A P2WPKH output you control pays the fees; its change funds the next child.
+var funding = new SparkExitFundingUtxo(
+    Txid: "…", Vout: 0, ValueSats: 200_000,
+    ScriptHex: "0014…", PublicKeyHex: "02…");
+
+var chains = UnilateralExit.BuildFeeBumpPackages(snapshot, [funding], feeRateSatPerVbyte: 2m);
+foreach (var chain in chains)
+{
+    foreach (var package in chain.Packages)       // root first, the leaf's refund last
+    {
+        // package.TransactionHex: the pre-signed parent, unchanged.
+        // package.FeeBumpPsbtHex: the child, unsigned; sign its funding inputs with your key.
+        // package.RelativeTimelockBlocks: blocks after its parent confirms before it is valid.
+    }
+}
+```
+
+Each chain holds one package per transaction still to broadcast:
+
+- **Root first.** A tree's shared ancestors appear once, in the first chain that needs them.
+- **Children.** Each child is a version 3 transaction. It spends the parent's anchor and the
+  fewest, largest funding outputs that cover the package's fee at the given rate and leave
+  546 sats of change (`UnilateralExit.MinimumChangeSats`). The change goes back to the first
+  funding output's script and joins the outputs that later children may spend.
+- **Signing.** The PSBT carries every spent output, so any PSBT signer can sign the funding
+  inputs. The anchor input needs no signature.
+- **Funding outputs.** Each must be P2WPKH to its public key. If the funding outputs cannot
+  cover a package and still leave 546 sats of change, the call throws
+  `SparkConfigurationException` and names the shortfall.
+
+To exit:
+
+1. **Snapshot** while the operators are online (see above). The packages need only the
+   snapshot and a funding UTXO.
+2. **Build** with a fee rate for the next few blocks.
+3. **Broadcast in order.** Sign each child and submit the parent and child together, for
+   example with `submitpackage`. Wait for each parent to confirm before its children.
+4. **Wait out the timelock.** A refund becomes valid `RelativeTimelockBlocks` after its node
+   transaction confirms. Its timelock is the leaf's refund timelock, at most 2,000 blocks.
+5. **Sweep** the refund's output, which pays the identity key (P2TR, BIP-86). Do this with
+   `wallet.SignTransactionAsync(psbt)`, a PSBT that spends that output to an address of yours.
+6. **Rebuild after a partial run.** Pass the txids already broadcast as `broadcastTxids`, and
+   your new funding UTXOs. Packages for those transactions are left out. Pass `leafIds` to
+   exit some leaves only.
+
+Budget for the fees before you exit. Every transaction in the chain needs its own package.
+Wallet A of the integration tests holds 9,871 sats in 8 leaves under 88 ancestors. That makes
+104 packages, which cost 64,080 sats in fees at 2 sat/vB. This is why consolidation should run
+first, and why an exit pays only for large leaves.
+
+Differences from the reference SDK's `constructUnilateralExitFeeBumpPackages`:
+
+- **Already broadcast.** The caller lists the transactions already broadcast in
+  `broadcastTxids`. The reference SDK asks mempool.space; NSpark makes no explorer call.
+- **Refunds.** A leaf's refund is still packaged after its node transaction is broadcast. The
+  reference SDK leaves the refund out then, so a rebuilt plan never sweeps the leaf.
+- **Dust.** Change below dust is refused. The reference SDK builds such a child, and nodes do
+  not relay it.
+- **Refunds without an anchor** are refused. Only the reference SDK's refund ladder makes
+  them, and signing one needs the leaf key, which `ISparkSigner` does not expose.
+
+External tooling such as
+[blinkbitcoin/spark-unilateral-exit](https://github.com/blinkbitcoin/spark-unilateral-exit)
+works from the same snapshot and the seed phrase.

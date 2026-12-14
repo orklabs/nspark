@@ -1167,6 +1167,40 @@ public class ReferenceFeatureIntegrationTests
         await DecompositionAttestations.VerifyDirectAsync(wallet, attestedLeaves.Select(id => answers[0][id]).ToList(), ct);
     }
 
+    [Test]
+    [CancelAfter(180_000)]
+    public async Task A_wallets_recovery_snapshot_yields_a_fee_bump_package_for_every_exit_transaction(CancellationToken ct)
+    {
+        var wallet = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var snapshot = await wallet.GetRecoverySnapshotAsync(ct);
+        if (snapshot.Leaves.Count == 0)
+        {
+            Assert.Inconclusive("Wallet A holds no leaf.");
+            return;
+        }
+
+        // A made-up funding output: the children can be neither signed nor broadcast.
+        var key = new NBitcoin.Key();
+        var funding = new SparkExitFundingUtxo(
+            NBitcoin.RandomUtils.GetUInt256().ToString(), 0, 10_000_000, key.PubKey.WitHash.ScriptPubKey.ToHex(), key.PubKey.ToHex());
+
+        var chains = UnilateralExit.BuildFeeBumpPackages(snapshot, [funding], 2m);
+
+        var packages = chains.SelectMany(c => c.Packages).ToList();
+        TestContext.Out.WriteLine(
+            $"{snapshot.Leaves.Count} leaves ({snapshot.TotalLeafSats} sats), {snapshot.Nodes.Count} ancestors: {packages.Count} packages, "
+            + $"{packages.Sum(p => p.FeeSats)} sats of fees at 2 sat/vB; refund timelocks {string.Join(", ", packages.Where(p => p.Kind == SparkExitTransactionKind.Refund).Select(p => p.RelativeTimelockBlocks))}");
+        Assert.That(chains.Select(c => c.LeafId), Is.EqualTo(snapshot.Leaves.Select(l => l.Id)));
+        foreach (var chain in chains)
+        {
+            Assert.That(chain.Packages[^1].Kind, Is.EqualTo(SparkExitTransactionKind.Refund), $"leaf {chain.LeafId}'s chain ends in its refund");
+            Assert.That(chain.Packages[^1].NodeId, Is.EqualTo(chain.LeafId));
+        }
+
+        var nodeCount = snapshot.Leaves.Count + snapshot.Nodes.Count;
+        Assert.That(packages.Count(p => p.Kind == SparkExitTransactionKind.Node), Is.EqualTo(nodeCount), "every node transaction is packaged once");
+    }
+
     /// <summary>Counts identity-key signatures, delegating everything to the signer it wraps.</summary>
     public class SignatureCounter : System.Reflection.DispatchProxy
     {
