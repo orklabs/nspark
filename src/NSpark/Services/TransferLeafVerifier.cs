@@ -138,6 +138,20 @@ internal static class TransferLeafVerifier
     }
 
     /// <summary>
+    /// Whether the transfer names <paramref name="receiverIdentityPublicKey"/> as its recorded
+    /// receiver or as one of its receivers.
+    /// </summary>
+    internal static bool IsAddressedTo(Transfer transfer, byte[] receiverIdentityPublicKey)
+    {
+        // The legacy receiver field is deprecated upstream (a multi-receiver transfer records one
+        // receiver there) but still set.
+#pragma warning disable CS0612
+        var recorded = transfer.ReceiverIdentityPublicKey.Span.SequenceEqual(receiverIdentityPublicKey);
+#pragma warning restore CS0612
+        return recorded || transfer.Receivers.Any(r => r.IdentityPublicKey.Span.SequenceEqual(receiverIdentityPublicKey));
+    }
+
+    /// <summary>
     /// Whether <paramref name="receiverIdentityPublicKey"/>'s leg of a transfer is complete: the
     /// whole transfer, or for a multi-receiver transfer this receiver's edge — the whole transfer
     /// completes only once every receiver has claimed (the reference SDK's
@@ -166,8 +180,7 @@ internal static class TransferLeafVerifier
         ArgumentNullException.ThrowIfNull(transfer);
         ArgumentNullException.ThrowIfNull(receiverIdentityPublicKey);
 
-        if (!transfer.ReceiverIdentityPublicKey.Span.SequenceEqual(receiverIdentityPublicKey)
-            && !transfer.Receivers.Any(r => r.IdentityPublicKey.Span.SequenceEqual(receiverIdentityPublicKey)))
+        if (!IsAddressedTo(transfer, receiverIdentityPublicKey))
         {
             throw new SparkUntrustedResponseException(Operation, $"Transfer {transfer.Id} is not addressed to this wallet.");
         }
@@ -176,7 +189,11 @@ internal static class TransferLeafVerifier
             throw new SparkUntrustedResponseException(Operation, $"Transfer {transfer.Id} has no leaves.");
         }
 
+        // The legacy sender field is deprecated upstream but still the key every leaf is signed
+        // with; the reference SDK verifies against it too.
+#pragma warning disable CS0612
         var sender = transfer.SenderIdentityPublicKey.ToByteArray();
+#pragma warning restore CS0612
         foreach (var transferLeaf in transfer.Leaves)
         {
             if (transferLeaf.Leaf is null || string.IsNullOrEmpty(transferLeaf.Leaf.Id))

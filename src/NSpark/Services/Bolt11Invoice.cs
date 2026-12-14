@@ -507,6 +507,9 @@ internal static class LightningValidator
         byte[] sspIdentityPublicKey)
     {
         var transfer = held.Transfer;
+        // A preimage swap has one sender and one receiver, the SSP, so the legacy single-party
+        // fields, deprecated upstream for multi-receiver transfers, describe it fully.
+#pragma warning disable CS0612
         if (transfer is null
             || !string.Equals(transfer.Id, transferId, StringComparison.OrdinalIgnoreCase)
             || transfer.Type != Proto.TransferType.PreimageSwap
@@ -542,6 +545,7 @@ internal static class LightningValidator
         }
 
         var feeSats = transfer.TotalValue - (ulong)payment.AmountSats;
+#pragma warning restore CS0612
         if (feeSats > (ulong)payment.MaxFeeSats)
         {
             throw new FeeExceedsLimitException("lightning.pay", TransferMapping.ReportedSats(feeSats), payment.MaxFeeSats);

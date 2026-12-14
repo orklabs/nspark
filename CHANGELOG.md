@@ -10,6 +10,14 @@ will be reflected here.
 
 ## [Unreleased]
 
+### Added
+- `scripts/vendor-reference.sh <version>`: vendors the protos from the reference SDK's npm
+  package, which ships its complete schema as a compiled descriptor set. The GitHub mirror
+  stopped receiving code at `0b3a32a` (reference 0.10.0).
+
+### Changed
+- The protos are vendored from the reference SDK 0.17.0 (they were at `0b3a32a`, 0.10.0).
+
 ### Removed
 - **Breaking:** `TokenTransactionVersion` and `SparkOptions.TokenTransactionVersion`. The
   operators no longer serve `start_transaction` / `commit_transaction` (reference SDK 0.14.0;

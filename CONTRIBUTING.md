@@ -43,6 +43,22 @@ binaries shipped in `src/NSpark/runtimes/<rid>/native/` are sufficient for
 contributing to the C# side. To rebuild them yourself, follow
 [`docs/native-build.md`](docs/native-build.md).
 
+### Protos
+
+`src/NSpark/Proto/*.proto` are generated from the reference SDK's npm
+package, which ships its complete schema as a compiled descriptor set
+(`github.com/buildonspark/spark` stopped receiving code at `0b3a32a`, the
+reference SDK 0.10.0). Do not edit them by hand: re-vendor at a reference
+release and rebuild,
+
+```bash
+scripts/vendor-reference.sh 0.17.0
+```
+
+then run the unit tests. The script checks the package against the npm
+registry's integrity hash and re-applies NSpark's two changes (C#
+namespaces, one renamed `oneof`); its header explains both.
+
 ## Coding conventions
 
 - Follow `.editorconfig`. Run `dotnet format` before pushing.

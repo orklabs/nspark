@@ -17,6 +17,8 @@ internal static class TransferMapping
     /// </summary>
     internal static long ReportedSats(ulong value) => (long)Math.Min(value, (ulong)MaxSupplySats);
 
+    // The legacy single-party fields are deprecated upstream but still set.
+#pragma warning disable CS0612
     /// <summary>The transfer as an operator reported it.</summary>
     internal static SparkTransfer ToModel(Transfer transfer) => new(
         Id: transfer.Id,
@@ -30,6 +32,7 @@ internal static class TransferMapping
         SparkInvoice = string.IsNullOrEmpty(transfer.SparkInvoice) ? null : transfer.SparkInvoice,
         ExpiresAt = transfer.ExpiryTime is { Seconds: > 0 } expiry ? expiry.ToDateTimeOffset() : null,
     };
+#pragma warning restore CS0612
 }
 
 /// <summary>Network spellings derived from <see cref="SparkOptions"/>.</summary>

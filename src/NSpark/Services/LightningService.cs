@@ -392,9 +392,14 @@ public static class LightningService
         {
             throw new SparkUntrustedResponseException(SendsOperation, "query_htlc returned an HTLC without a 32-byte payment hash.");
         }
-        if (!htlc.SenderIdentityPubkey.Span.SequenceEqual(identityPublicKey)
+        // A preimage swap has one sender; its legacy sender field, deprecated upstream for
+        // multi-party transfers, names it.
+#pragma warning disable CS0612
+        var notOurs = !htlc.SenderIdentityPubkey.Span.SequenceEqual(identityPublicKey)
             || htlc.Transfer is { } transfer
-                && (transfer.Type != TransferType.PreimageSwap || !transfer.SenderIdentityPublicKey.Span.SequenceEqual(identityPublicKey)))
+                && (transfer.Type != TransferType.PreimageSwap || !transfer.SenderIdentityPublicKey.Span.SequenceEqual(identityPublicKey));
+#pragma warning restore CS0612
+        if (notOurs)
         {
             throw new SparkUntrustedResponseException(SendsOperation, "query_htlc returned an HTLC that is not a Lightning send of this wallet.");
         }

@@ -328,9 +328,14 @@ public static class EventService
     /// Whether a transfer to this wallet is a payment someone made to it, rather than the
     /// counter-transfer of one of its own swaps or a transfer to itself.
     /// </summary>
-    internal static bool IsIncomingPayment(Transfer transfer) =>
-        transfer.Type is not (TransferType.CounterSwap or TransferType.CounterSwapV3)
-        && !transfer.SenderIdentityPublicKey.Span.SequenceEqual(transfer.ReceiverIdentityPublicKey.Span);
+    internal static bool IsIncomingPayment(Transfer transfer)
+    {
+        // The legacy sender and receiver fields still tell a self-transfer, as in the reference SDK.
+#pragma warning disable CS0612
+        var self = transfer.SenderIdentityPublicKey.Span.SequenceEqual(transfer.ReceiverIdentityPublicKey.Span);
+#pragma warning restore CS0612
+        return transfer.Type is not (TransferType.CounterSwap or TransferType.CounterSwapV3) && !self;
+    }
 }
 
 /// <summary>
