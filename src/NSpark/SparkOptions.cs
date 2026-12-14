@@ -54,6 +54,16 @@ public sealed class SparkOptions
     public string SspUrl { get; set; } = DefaultSspUrl;
 
     /// <summary>
+    /// Your Lightspark partner token, if you have one — the reference SDK's
+    /// <c>partnerJwtProvider</c>. It is sent to the SSP as <c>x-partner-jwt</c> with static
+    /// deposit quotes and claims, the requests whose fees the SSP attributes to a partner, and
+    /// with no other request. It is asked for before each such request, so it can hand out a fresh
+    /// token. One that throws, or answers null or empty, sends no token and the request goes on
+    /// unattributed, as in the reference SDK. Set it in code: configuration does not bind it.
+    /// </summary>
+    public Func<CancellationToken, Task<string?>>? PartnerJwtProvider { get; set; }
+
+    /// <summary>
     /// Ask the signing operators for a refresh token at each sign-in, the reference SDK's
     /// <c>requestRefreshToken</c>. A session that expires, or that an operator rejects, is then
     /// renewed by redeeming the token, with no identity-key signature: what matters when the

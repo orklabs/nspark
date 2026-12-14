@@ -21,27 +21,40 @@ internal sealed class SspGraphQLClient
     private readonly Func<CancellationToken, Task<string>> _getToken;
     private readonly Action<string> _invalidateToken;
     private readonly SspRetryPolicy _retry;
+    private readonly Func<CancellationToken, Task<string?>>? _partnerJwt;
 
     public SspGraphQLClient(
         HttpClient httpClient,
         string sspUrl,
         Func<CancellationToken, Task<string>> getToken,
         Action<string>? invalidateToken = null,
-        SspRetryPolicy? retry = null)
+        SspRetryPolicy? retry = null,
+        Func<CancellationToken, Task<string?>>? partnerJwt = null)
     {
         _httpClient = httpClient;
         _sspUrl = sspUrl;
         _getToken = getToken;
         _invalidateToken = invalidateToken ?? (_ => { });
         _retry = retry ?? SspRetryPolicy.Standard;
+        _partnerJwt = partnerJwt;
     }
 
-    public async Task<T> ExecuteAsync<T>(string query, object? variables = null, CancellationToken ct = default)
+    public Task<T> ExecuteAsync<T>(string query, object? variables = null, CancellationToken ct = default) =>
+        ExecuteAsync<T>(query, variables, partnerJwt: null, ct);
+
+    /// <summary>
+    /// <see cref="ExecuteAsync{T}(string, object?, CancellationToken)"/> for a request whose fees
+    /// the SSP attributes to a partner: it carries the partner token, if there is one.
+    /// </summary>
+    public async Task<T> ExecuteAttributedAsync<T>(string query, object? variables = null, CancellationToken ct = default) =>
+        await ExecuteAsync<T>(query, variables, await PartnerJwtAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    private async Task<T> ExecuteAsync<T>(string query, object? variables, string? partnerJwt, CancellationToken ct)
     {
         var token = await _getToken(ct).ConfigureAwait(false);
         try
         {
-            return await SspGraphQL.PostAsync<T>(_httpClient, _sspUrl, token, query, variables, _retry, ct).ConfigureAwait(false);
+            return await SspGraphQL.PostAsync<T>(_httpClient, _sspUrl, token, query, variables, _retry, ct, partnerJwt).ConfigureAwait(false);
         }
         catch (SparkSspException ex) when (IsAuthFailure(ex))
         {
@@ -50,8 +63,44 @@ internal sealed class SspGraphQLClient
             // every SSP call — fee quotes, coop exits, invoices — until the process restarts.
             _invalidateToken(token);
             token = await _getToken(ct).ConfigureAwait(false);
-            return await SspGraphQL.PostAsync<T>(_httpClient, _sspUrl, token, query, variables, _retry, ct).ConfigureAwait(false);
+            return await SspGraphQL.PostAsync<T>(_httpClient, _sspUrl, token, query, variables, _retry, ct, partnerJwt).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// The partner token to send, if any. Fail-open, as in the reference SDK: a provider that
+    /// throws sends none. A token that cannot travel as a header is a configuration error, and is
+    /// reported without its value.
+    /// </summary>
+    private async Task<string?> PartnerJwtAsync(CancellationToken ct)
+    {
+        if (_partnerJwt is null)
+        {
+            return null;
+        }
+
+        string? token;
+        try
+        {
+            token = await _partnerJwt(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrEmpty(token))
+        {
+            return null;
+        }
+
+        if (token.Any(c => c <= ' ' || c > '~'))
+        {
+            throw new SparkConfigurationException(
+                "ssp.partner_jwt", "The partner token cannot be sent as a header: it holds whitespace, a control character or a character outside ASCII.");
+        }
+
+        return token;
     }
 
     /// <summary>
@@ -138,6 +187,9 @@ internal static class SspGraphQL
 {
     private const string Operation = "ssp.graphql";
 
+    /// <summary>The header the reference SDK sends a partner token in.</summary>
+    internal const string PartnerJwtHeader = "x-partner-jwt";
+
     private static readonly JsonSerializerOptions s_jsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -151,7 +203,8 @@ internal static class SspGraphQL
         string query,
         object? variables,
         SspRetryPolicy retry,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? partnerJwt = null)
     {
         using var response = await retry.SendAsync(
             http,
@@ -165,6 +218,12 @@ internal static class SspGraphQL
                 {
                     request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
                 }
+
+                if (partnerJwt is not null)
+                {
+                    request.Headers.Add(PartnerJwtHeader, partnerJwt);
+                }
+
                 return request;
             },
             ct).ConfigureAwait(false);

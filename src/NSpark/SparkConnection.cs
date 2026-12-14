@@ -172,7 +172,8 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
             _httpClient,
             _options.SspUrl,
             innerCt => _sspAuthenticator.GetTokenAsync(signer, identityPubKey, innerCt),
-            token => _sspAuthenticator.Invalidate(identityPubKey, token));
+            token => _sspAuthenticator.Invalidate(identityPubKey, token),
+            partnerJwt: _options.PartnerJwtProvider);
 
         return new SparkWallet(this, signer, sspClient, identityPubKey, depositPubKey);
     }

@@ -30,6 +30,7 @@ public sealed class SparkOptions
     public ulong ExpectedWithdrawRelativeBlockLocktime { get; set; } = 1_000;
 
     // Opt-in features of the reference SDK, all off by default.
+    public Func<CancellationToken, Task<string?>>? PartnerJwtProvider { get; set; }
     public bool RequestRefreshToken { get; set; }
     public bool VerifyClaimDecompositionAttestations { get; set; }
 
@@ -240,6 +241,19 @@ refuse other values than their network's. Token transactions
 sends: one `broadcast_transaction` call signed over the protohash of the
 partial transaction. The final transaction the operators answer with is
 checked to be the one signed, and its protohash is returned.
+
+### `PartnerJwtProvider`
+
+- Type: `Func<CancellationToken, Task<string?>>?`
+- Default: `null`
+- Set it in code: configuration does not bind it.
+
+Supplies your Lightspark partner token, if you have one; this is the reference SDK's
+`partnerJwtProvider`. NSpark asks for the token before each static deposit quote and claim,
+the only requests whose fees the SSP attributes to a partner. It sends the token as the
+`x-partner-jwt` header, and sends it with no other request. Because it asks each time, the
+provider can hand out a fresh token. If the provider throws, or returns null or an empty
+string, the request goes out without a token and unattributed, as in the reference SDK.
 
 ### `RequestRefreshToken`
 

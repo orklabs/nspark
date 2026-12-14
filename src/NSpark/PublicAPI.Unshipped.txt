@@ -1596,6 +1596,8 @@ static NSpark.Models.StaticDepositUtxo.operator ==(NSpark.Models.StaticDepositUt
 static NSpark.Models.StaticDepositUtxoPage.operator !=(NSpark.Models.StaticDepositUtxoPage? left, NSpark.Models.StaticDepositUtxoPage? right) -> bool
 static NSpark.Models.StaticDepositUtxoPage.operator ==(NSpark.Models.StaticDepositUtxoPage? left, NSpark.Models.StaticDepositUtxoPage? right) -> bool
 static NSpark.Services.DepositService.GetStaticDepositUtxosAsync(this NSpark.SparkWallet! wallet, string? identityPublicKeyHex = null, int pageSize = 50, string? cursor = null, bool excludeClaimed = false, bool includePending = false, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.StaticDepositUtxoPage!>!
+NSpark.SparkOptions.PartnerJwtProvider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<string?>!>?
+NSpark.SparkOptions.PartnerJwtProvider.set -> void
 NSpark.Models.PaidSatsInvoice
 NSpark.Models.PaidSatsInvoice.<Clone>$() -> NSpark.Models.PaidSatsInvoice!
 NSpark.Models.PaidSatsInvoice.Deconstruct(out string! Invoice, out NSpark.Models.SparkTransfer! Transfer) -> void

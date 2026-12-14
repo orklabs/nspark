@@ -44,7 +44,7 @@ public static class InstantStaticDepositService
             transactionId,
             await wallet.StaticDepositVoutAsync(transactionId, outputIndex, transaction: null, ct).ConfigureAwait(false));
 
-        var response = await wallet.SspClient.ExecuteAsync<InstantStaticDepositQuoteResponse>(
+        var response = await wallet.SspClient.ExecuteAttributedAsync<InstantStaticDepositQuoteResponse>(
             Mutations.InstantStaticDepositQuote,
             new Dictionary<string, object>
             {
@@ -120,7 +120,7 @@ public static class InstantStaticDepositService
         var depositSecretKeyHex = Convert.ToHexString(staticSecretKey).ToLowerInvariant();
         CryptographicOperations.ZeroMemory(staticSecretKey);
 
-        var response = await wallet.SspClient.ExecuteAsync<ClaimInstantStaticDepositResponse>(
+        var response = await wallet.SspClient.ExecuteAttributedAsync<ClaimInstantStaticDepositResponse>(
             Mutations.ClaimInstantStaticDeposit,
             new Dictionary<string, object>
             {

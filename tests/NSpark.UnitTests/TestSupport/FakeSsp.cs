@@ -7,6 +7,9 @@ namespace NSpark.UnitTests.TestSupport;
 /// <summary>One GraphQL request the fake SSP received after signing the wallet in.</summary>
 internal sealed record FakeSspRequest(string Query, JsonElement Variables, string? BearerToken)
 {
+    /// <summary>The partner token the request carried (<c>x-partner-jwt</c>), if any.</summary>
+    public string? PartnerJwt { get; init; }
+
     /// <summary>The variable at <paramref name="path"/>, such as <c>("input", "url")</c>.</summary>
     public JsonElement Variable(params string[] path)
     {
@@ -61,7 +64,10 @@ internal sealed class FakeSspHandler(Func<FakeSspRequest, string> answer) : Http
         }
         else
         {
-            var received = new FakeSspRequest(query, variables, request.Headers.Authorization?.Parameter);
+            var received = new FakeSspRequest(query, variables, request.Headers.Authorization?.Parameter)
+            {
+                PartnerJwt = request.Headers.TryGetValues("x-partner-jwt", out var partner) ? string.Join(",", partner) : null,
+            };
             lock (_requests)
             {
                 _requests.Add(received);

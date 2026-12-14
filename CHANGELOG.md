@@ -178,6 +178,8 @@ operator stand-in and, where no funds move, against mainnet:
   short asks every operator for its own, again after 1 s and 2 s for an operator that has not
   applied the claim yet. The reference SDK fails such a claim, and counts the leaf at the
   wallet's next read, which uses the same attestations.
+- **Partner attribution.** `SparkOptions.PartnerJwtProvider` sends a Lightspark partner token
+  with static deposit quotes and claims.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,
