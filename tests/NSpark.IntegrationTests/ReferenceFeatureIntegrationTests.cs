@@ -20,6 +20,14 @@ public class ReferenceFeatureIntegrationTests
     /// </summary>
     private const int IdleAccount = 7;
 
+    /// <summary>
+    /// The account of mnemonic A that issues the freezable test token, and of mnemonic B that
+    /// holds it: used by the freeze test alone.
+    /// </summary>
+    private const int FreezeAccount = 8;
+
+    private const string MovesTokens = "Creates, mints and moves a test token between test wallets A and B";
+
     private SparkConnection _client = null!;
 
     [OneTimeSetUp]
@@ -229,6 +237,74 @@ public class ReferenceFeatureIntegrationTests
     }
 
     [Test]
+    [CancelAfter(60_000)]
+    public async Task Freezing_is_refused_before_anything_is_sent_for_a_token_that_is_not_freezable_or_not_the_wallets(CancellationToken ct)
+    {
+        var issuer = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var other = await _client.CreateWalletAsync(TestSecrets.MnemonicB);
+        var tokens = await issuer.QueryTokenMetadataAsync(issuerPublicKeys: [issuer.IdentityPublicKey], ct: ct);
+        var token = tokens.FirstOrDefault(t => !t.IsFreezable);
+        Assume.That(token, Is.Not.Null, "wallet A has issued no token that is not freezable (the token lifecycle test issues one)");
+        TestContext.Out.WriteLine($"{token!.TokenTicker} {token.TokenIdentifier}");
+
+        var notFreezable = Assert.ThrowsAsync<SparkConfigurationException>(
+            () => issuer.FreezeTokensAsync(token.TokenIdentifier, other.GetSparkAddress(), ct));
+        Assert.That(notFreezable!.Message, Does.Contain("not freezable"));
+
+        var notIssuer = Assert.ThrowsAsync<SparkConfigurationException>(
+            () => other.UnfreezeTokensAsync(token.TokenIdentifier, issuer.GetSparkAddress(), ct));
+        Assert.That(notIssuer!.Message, Does.Contain("did not issue it"));
+    }
+
+    [Test, Explicit(MovesTokens)]
+    [CancelAfter(600_000)]
+    public async Task An_issuer_freezes_a_holders_outputs_which_cannot_be_spent_until_it_releases_them(CancellationToken ct)
+    {
+        var issuer = await _client.CreateWalletAsync(TestSecrets.MnemonicA, account: FreezeAccount);
+        var holder = await _client.CreateWalletAsync(TestSecrets.MnemonicB, account: FreezeAccount);
+        var token = await FreezableTokenAsync(issuer, ct);
+        TestContext.Out.WriteLine($"token {token}");
+
+        UInt128 amount = 10;
+        await issuer.MintTokensAsync(token, amount, ct);
+        var before = await TokenBalanceAsync(holder, token, ct);
+        await issuer.TransferTokensAsync(token, amount, holder.GetSparkAddress(), ct: ct);
+        await WaitForAsync(async () => await TokenBalanceAsync(holder, token, ct) >= before + amount, "the holder to see the tokens", ct);
+
+        var frozen = false;
+        try
+        {
+            var freeze = await issuer.FreezeTokensAsync(token, holder.GetSparkAddress(), ct);
+            frozen = true;
+            TestContext.Out.WriteLine($"froze {freeze.Amount} in {freeze.Outputs.Count} output(s)");
+            Assert.That(freeze.Amount, Is.GreaterThanOrEqualTo(amount));
+            Assert.That(freeze.Outputs, Is.Not.Empty);
+
+            var whileFrozen = Assert.CatchAsync(() => holder.TransferTokensAsync(token, amount, issuer.GetSparkAddress(), ct: ct));
+            TestContext.Out.WriteLine($"a send while frozen: {whileFrozen!.GetType().Name}: {whileFrozen.Message}");
+            Assert.That(await TokenBalanceAsync(holder, token, ct), Is.GreaterThanOrEqualTo(before + amount), "nothing left while frozen");
+
+            var release = await issuer.UnfreezeTokensAsync(token, holder.GetSparkAddress(), ct);
+            frozen = false;
+            TestContext.Out.WriteLine($"released {release.Amount} in {release.Outputs.Count} output(s)");
+            Assert.That(release.Amount, Is.EqualTo(freeze.Amount));
+        }
+        finally
+        {
+            if (frozen)
+            {
+                await issuer.UnfreezeTokensAsync(token, holder.GetSparkAddress(), CancellationToken.None);
+            }
+        }
+
+        // The send refused while frozen keeps its output picked for TokenOutputLocks.Expiry (30 s),
+        // as the reference SDK keeps it: the operators may hold a failed send's transaction.
+        await Task.Delay(holder.TokenOutputLocks.Expiry, ct);
+        var back = await holder.TransferTokensAsync(token, amount, issuer.GetSparkAddress(), ct: ct);
+        TestContext.Out.WriteLine($"sent back once released: {back.TransactionHash}");
+    }
+
+    [Test]
     [CancelAfter(120_000)]
     public async Task The_wallets_static_deposit_outputs_are_listed_page_by_page_and_pay_its_static_addresses(CancellationToken ct)
     {
@@ -336,5 +412,43 @@ public class ReferenceFeatureIntegrationTests
                 await wallet.ClearViewerIdentityPublicKeyAsync(CancellationToken.None);
             }
         }
+    }
+
+    /// <summary>The freezable token <paramref name="issuer"/> issued, issued now if it has none.</summary>
+    private static async Task<string> FreezableTokenAsync(SparkWallet issuer, CancellationToken ct)
+    {
+        async Task<string?> Existing() =>
+            (await issuer.QueryTokenMetadataAsync(issuerPublicKeys: [issuer.IdentityPublicKey], ct: ct))
+            .FirstOrDefault(t => t.IsFreezable)?.TokenIdentifier;
+
+        if (await Existing() is { } token)
+        {
+            return token;
+        }
+
+        await issuer.CreateTokenAsync(
+            tokenName: "NSpark Freeze", tokenTicker: "NSPFZ", decimals: 0, maxSupply: (UInt128)1_000_000, isFreezable: true, ct: ct);
+        string? created = null;
+        await WaitForAsync(async () => (created = await Existing()) is not null, "the new token's metadata", ct);
+        return created!;
+    }
+
+    private static async Task<UInt128> TokenBalanceAsync(SparkWallet wallet, string token, CancellationToken ct) =>
+        (await wallet.GetTokenBalancesAsync(ct)).FirstOrDefault(b => b.TokenMetadata.TokenIdentifier == token)?.OwnedBalance
+        ?? UInt128.Zero;
+
+    private static async Task WaitForAsync(Func<Task<bool>> condition, string what, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 30; attempt++)
+        {
+            if (await condition())
+            {
+                return;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+        }
+
+        Assert.Fail($"Timed out waiting for {what}.");
     }
 }

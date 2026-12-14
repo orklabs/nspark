@@ -1527,6 +1527,37 @@ static NSpark.Models.SparkEventStreamOptions.Default.get -> NSpark.Models.SparkE
 static NSpark.Models.SparkEventStreamOptions.operator !=(NSpark.Models.SparkEventStreamOptions? left, NSpark.Models.SparkEventStreamOptions? right) -> bool
 static NSpark.Models.SparkEventStreamOptions.operator ==(NSpark.Models.SparkEventStreamOptions? left, NSpark.Models.SparkEventStreamOptions? right) -> bool
 static NSpark.Services.EventService.SubscribeEventsAsync(this NSpark.SparkWallet! wallet, NSpark.Models.SparkEventStreamOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<NSpark.Models.SparkEvent!>!
+NSpark.Models.TokenFreezeResult
+NSpark.Models.TokenFreezeResult.<Clone>$() -> NSpark.Models.TokenFreezeResult!
+NSpark.Models.TokenFreezeResult.Amount.get -> System.UInt128
+NSpark.Models.TokenFreezeResult.Amount.init -> void
+NSpark.Models.TokenFreezeResult.Deconstruct(out System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenOutputReference!>! Outputs, out System.UInt128 Amount) -> void
+NSpark.Models.TokenFreezeResult.Equals(NSpark.Models.TokenFreezeResult? other) -> bool
+NSpark.Models.TokenFreezeResult.Outputs.get -> System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenOutputReference!>!
+NSpark.Models.TokenFreezeResult.Outputs.init -> void
+NSpark.Models.TokenFreezeResult.TokenFreezeResult(System.Collections.Generic.IReadOnlyList<NSpark.Models.TokenOutputReference!>! Outputs, System.UInt128 Amount) -> void
+NSpark.Models.TokenOutputReference
+NSpark.Models.TokenOutputReference.<Clone>$() -> NSpark.Models.TokenOutputReference!
+NSpark.Models.TokenOutputReference.Deconstruct(out string! TransactionHashHex, out uint Vout) -> void
+NSpark.Models.TokenOutputReference.Equals(NSpark.Models.TokenOutputReference? other) -> bool
+NSpark.Models.TokenOutputReference.TokenOutputReference(string! TransactionHashHex, uint Vout) -> void
+NSpark.Models.TokenOutputReference.TransactionHashHex.get -> string!
+NSpark.Models.TokenOutputReference.TransactionHashHex.init -> void
+NSpark.Models.TokenOutputReference.Vout.get -> uint
+NSpark.Models.TokenOutputReference.Vout.init -> void
+NSpark.Services.TokenFreezeService
+override NSpark.Models.TokenFreezeResult.Equals(object? obj) -> bool
+override NSpark.Models.TokenFreezeResult.GetHashCode() -> int
+override NSpark.Models.TokenFreezeResult.ToString() -> string!
+override NSpark.Models.TokenOutputReference.Equals(object? obj) -> bool
+override NSpark.Models.TokenOutputReference.GetHashCode() -> int
+override NSpark.Models.TokenOutputReference.ToString() -> string!
+static NSpark.Models.TokenFreezeResult.operator !=(NSpark.Models.TokenFreezeResult? left, NSpark.Models.TokenFreezeResult? right) -> bool
+static NSpark.Models.TokenFreezeResult.operator ==(NSpark.Models.TokenFreezeResult? left, NSpark.Models.TokenFreezeResult? right) -> bool
+static NSpark.Models.TokenOutputReference.operator !=(NSpark.Models.TokenOutputReference? left, NSpark.Models.TokenOutputReference? right) -> bool
+static NSpark.Models.TokenOutputReference.operator ==(NSpark.Models.TokenOutputReference? left, NSpark.Models.TokenOutputReference? right) -> bool
+static NSpark.Services.TokenFreezeService.FreezeTokensAsync(this NSpark.SparkWallet! wallet, string! bech32mTokenIdentifier, string! holderSparkAddress, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenFreezeResult!>!
+static NSpark.Services.TokenFreezeService.UnfreezeTokensAsync(this NSpark.SparkWallet! wallet, string! bech32mTokenIdentifier, string! holderSparkAddress, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.TokenFreezeResult!>!
 NSpark.Models.StaticDepositUtxo
 NSpark.Models.StaticDepositUtxo.<Clone>$() -> NSpark.Models.StaticDepositUtxo!
 NSpark.Models.StaticDepositUtxo.Address.get -> string!

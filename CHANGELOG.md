@@ -95,6 +95,9 @@ operator stand-in and, where no funds move, against mainnet:
     transaction.
 
   Each event costs a balance read, so both options are off by default.
+- **Token freeze.** `FreezeTokensAsync(tokenIdentifier, holderSparkAddress)` and
+  `UnfreezeTokensAsync` (from the issuer SDK) let the issuer of a freezable token freeze a
+  holder's outputs and release them. `TokenFreezeResult` lists the outputs and their total.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key
