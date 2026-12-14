@@ -45,11 +45,22 @@ will be reflected here.
 - `SparkTransfer.ValueReceivedByWalletSats` and `ValueSentByWalletSats`: this wallet's share,
   from the leaves on its receiver and sender entries. `SparkTransfer.Network`: the network the
   operators recorded the transfer on.
+- `SparkLeaf.IsReturned` and `SatsBalance.Returned` (see Changed).
 - `scripts/vendor-reference.sh <version>`: vendors the protos from the reference SDK's npm
   package, which ships its complete schema as a compiled descriptor set. The GitHub mirror
   stopped receiving code at `0b3a32a` (reference 0.10.0).
 
 ### Changed
+- **Breaking:** leaves a failed Lightning send gave back after the operators applied its key
+  tweak (status RETURNED) are the wallet's, as in the reference SDK. (A send given back before
+  the tweak returns its leaves AVAILABLE, with their refunds untouched.) `GetLeavesAsync`, `WalletBalance.Leaves` and recovery snapshots include
+  them, `SatsBalance.Returned` counts them, and `Owned` includes them (`Locked` does not). They
+  are not `IsSpendable`, and they are `IsRenewable` at a refund timelock of 100 or more: every
+  spend path and `RenewExhaustedLeavesAsync` renews them first. Above 300 blocks that is
+  `decrement_refund_timelock`, which re-signs the refunds one interval lower, below the failed
+  send's HTLC refund; at 300 or below, the node-transaction renewals. Before, these sats were
+  left out of the balance and never renewed, so they could not be spent. Migration: code that
+  assumed every listed leaf is AVAILABLE should check `IsReturned` or `IsSpendable`.
 - **Breaking:** a transfer id must be a UUID other than nil (`ArgumentException` otherwise). It
   is sent in the operators' canonical form, lowercase and hyphenated.
 - **The direct ("watchtower") transactions deduct their fee per spent output, as the reference

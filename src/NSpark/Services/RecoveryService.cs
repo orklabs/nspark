@@ -15,12 +15,14 @@ public static class RecoveryService
 
     /// <summary>
     /// Same set <c>GetBalanceAsync</c> counts as owned. Broader than
-    /// <c>GetLeavesAsync</c>'s AVAILABLE-only view: a snapshot must also cover
-    /// leaves momentarily locked by an in-flight transfer, split, or renewal.
+    /// <c>GetLeavesAsync</c>'s AVAILABLE and RETURNED view: a snapshot must also cover
+    /// leaves momentarily locked by an in-flight transfer, split, or renewal. A RETURNED leaf (a
+    /// failed Lightning send's) is the wallet's too, as the reference SDK's exit counts it.
     /// </summary>
-    private static readonly HashSet<string> OwnedStatuses = new(StringComparer.Ordinal)
+    internal static readonly HashSet<string> OwnedStatuses = new(StringComparer.Ordinal)
     {
         "AVAILABLE",
+        "RETURNED",
         "TRANSFER_LOCKED",
         "SPLIT_LOCKED",
         "AGGREGATE_LOCK",

@@ -43,28 +43,34 @@ public static class BalanceService
 
     internal static readonly TransferType[] CounterSwapTypes = [TransferType.CounterSwapV3, TransferType.CounterSwap];
 
-    /// <summary>The balance figures the wallet's AVAILABLE leaves classify into.</summary>
+    /// <summary>The balance figures the wallet's leaves classify into.</summary>
     /// <param name="Available">Sats in AVAILABLE leaves that are not frozen.</param>
-    /// <param name="Frozen">Sats in AVAILABLE leaves whose refund timelock is below 100.</param>
-    /// <param name="Leaves">Every AVAILABLE leaf, spendable or frozen.</param>
-    internal sealed record NodeSummary(long Available, long Frozen, IReadOnlyList<SparkLeaf> Leaves);
+    /// <param name="Frozen">Sats in AVAILABLE or RETURNED leaves whose refund timelock is below 100.</param>
+    /// <param name="Returned">Sats in RETURNED leaves that are not frozen.</param>
+    /// <param name="Leaves">Every AVAILABLE and RETURNED leaf, spendable or not.</param>
+    internal sealed record NodeSummary(long Available, long Frozen, long Returned, IReadOnlyList<SparkLeaf> Leaves);
+
+    /// <summary>The leaf statuses the wallet owns outright: spendable, or spendable once renewed.</summary>
+    internal static readonly TreeNodeStatus[] LeafStatuses = [TreeNodeStatus.Available, TreeNodeStatus.Returned];
 
     /// <summary>
-    /// Pure classification of the wallet's AVAILABLE leaves into the balance figures. A leaf is
-    /// frozen when its refund timelock is below 100 (<see cref="SparkLeaf.IsFrozen"/>) and
-    /// available otherwise: leaves at 100…199 count as available because every spend path renews
-    /// them first, as the reference SDK does before counting them. Nodes in any other status are
-    /// ignored — in-flight sats come from the transfers holding them.
+    /// Pure classification of the wallet's AVAILABLE and RETURNED leaves into the balance figures.
+    /// A leaf is frozen when its refund timelock is below 100 (<see cref="SparkLeaf.IsFrozen"/>);
+    /// otherwise a RETURNED leaf counts as returned, and an AVAILABLE one as available: leaves at
+    /// 100…199 count as available because every spend path renews them first, as the reference SDK
+    /// does before counting them. Nodes in any other status are ignored — in-flight sats come from
+    /// the transfers holding them.
     /// </summary>
     internal static NodeSummary SummarizeNodes(IEnumerable<KeyValuePair<string, TreeNode>> nodes)
     {
         long available = 0;
         long frozen = 0;
+        long returned = 0;
         var leaves = new List<SparkLeaf>();
 
         foreach (var (id, node) in nodes)
         {
-            if (node.Status != "AVAILABLE")
+            if (node.Status is not ("AVAILABLE" or "RETURNED"))
             {
                 continue;
             }
@@ -75,6 +81,10 @@ public static class BalanceService
             {
                 frozen += value;
             }
+            else if (leaf.IsReturned)
+            {
+                returned += value;
+            }
             else
             {
                 available += value;
@@ -83,7 +93,7 @@ public static class BalanceService
             leaves.Add(leaf);
         }
 
-        return new NodeSummary(available, frozen, leaves);
+        return new NodeSummary(available, frozen, returned, leaves);
     }
 
     /// <summary>
@@ -93,6 +103,8 @@ public static class BalanceService
     /// <list type="bullet">
     ///   <item><description><b>Available</b> / <b>Frozen</b>: AVAILABLE leaves, split by
     ///   <see cref="SparkLeaf.IsFrozen"/> (refund timelock below 100).</description></item>
+    ///   <item><description><b>Returned</b>: RETURNED leaves a failed Lightning send gave back,
+    ///   which every spend path renews before it can use them.</description></item>
     ///   <item><description><b>Owned</b>: those plus the leaves an in-flight operation still holds
     ///   for the wallet — an outgoing transfer, Lightning payment or cooperative exit before the
     ///   operators apply the sender's key tweak, a swap the wallet started, and its
@@ -127,9 +139,12 @@ public static class BalanceService
 
         var satsBalance = new SatsBalance(
             Available: summary.Available,
-            Owned: summary.Available + summary.Frozen + lockedSats,
+            Owned: summary.Available + summary.Frozen + summary.Returned + lockedSats,
             Incoming: incomingSats,
-            Frozen: summary.Frozen);
+            Frozen: summary.Frozen)
+        {
+            Returned = summary.Returned,
+        };
 
         // Best effort: tokens anyone can send must not cost the wallet its sats balance.
         // GetTokenBalancesAsync reports what went wrong. A cancelled call still throws rather
@@ -282,7 +297,7 @@ public static class BalanceService
         return transfers;
     }
 
-    /// <summary>The wallet's AVAILABLE leaves on the coordinator.</summary>
+    /// <summary>The wallet's AVAILABLE and RETURNED leaves on the coordinator.</summary>
     internal static Task<IReadOnlyDictionary<string, TreeNode>> QueryAvailableNodesAsync(this SparkWallet wallet, CancellationToken ct)
     {
         var request = new QueryNodesRequest
@@ -290,7 +305,7 @@ public static class BalanceService
             OwnerIdentityPubkey = ByteString.CopyFrom(wallet.IdentityPublicKey),
             Network = wallet.Options.ProtoNetwork(),
         };
-        request.Statuses.Add(TreeNodeStatus.Available);
+        request.Statuses.Add(LeafStatuses);
         return wallet.QueryAllNodesAsync(request, wallet.GetCoordinatorClient(), ct);
     }
 
@@ -334,8 +349,9 @@ public static class BalanceService
     }
 
     /// <summary>
-    /// Query all leaf nodes currently owned by the wallet that are in the
-    /// <c>AVAILABLE</c> state, spendable or not. Prefer
+    /// Query all leaf nodes the wallet owns outright: those in the <c>AVAILABLE</c> state,
+    /// spendable or not, and those a failed Lightning send gave back (<c>RETURNED</c>,
+    /// <see cref="SparkLeaf.IsReturned"/>), which must be renewed before they can move. Prefer
     /// <see cref="GetSpendableLeavesAsync"/> as the basis for a "send everything" amount.
     /// </summary>
     public static async Task<IReadOnlyList<SparkLeaf>> GetLeavesAsync(
@@ -346,7 +362,7 @@ public static class BalanceService
 
         var nodes = await wallet.QueryAvailableNodesAsync(ct).ConfigureAwait(false);
         return nodes
-            .Where(kv => kv.Value.Status == "AVAILABLE")
+            .Where(kv => kv.Value.Status is "AVAILABLE" or "RETURNED")
             .Select(kv => new SparkLeaf(
                 Id: kv.Key,
                 TreeId: kv.Value.TreeId,
@@ -359,14 +375,15 @@ public static class BalanceService
     }
 
     /// <summary>
-    /// <c>AVAILABLE</c> leaves that can be sent right now.
+    /// Leaves that can be sent right now.
     /// </summary>
     /// <remarks>
-    /// Leaves whose refund timelock is in the coordinator's renewable range are renewed first
-    /// (best effort, as the reference SDK's leaf manager does before every spend). Leaves that
-    /// still cannot move are left out, since including them would only make the whole operation
-    /// fail: frozen leaves (refund timelock below 100, reported as <see cref="SatsBalance.Frozen"/>)
-    /// and any renewable leaf the operators did not renew. Every spend path (<c>SendAsync</c>,
+    /// Leaves whose refund timelock is in the coordinator's renewable range, and leaves a failed
+    /// Lightning send gave back (<see cref="SparkLeaf.IsReturned"/>), are renewed first (best
+    /// effort, as the reference SDK's leaf manager does before every spend). Leaves that still
+    /// cannot move are left out, since including them would only make the whole operation fail:
+    /// frozen leaves (refund timelock below 100, reported as <see cref="SatsBalance.Frozen"/>) and
+    /// any renewable leaf the operators did not renew. Every spend path (<c>SendAsync</c>,
     /// <c>PayLightningInvoiceAsync</c>, <c>WithdrawAsync</c>, <c>WithdrawAllAsync</c>, swaps)
     /// selects from this set, so it is also the right basis for an app's "send everything" amount.
     /// </remarks>

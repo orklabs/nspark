@@ -22,10 +22,16 @@ reconnects by itself; polling the claim every 5–10 seconds works too. See
 - `Available` — sats in `AVAILABLE` leaves that can move: refund timelock
   of 100 blocks or more. Leaves at 100–199 count here because every spend
   path renews them first.
-- `Frozen` — sats in `AVAILABLE` leaves whose refund timelock is below 100.
-  The coordinator will neither move nor renew them; only a unilateral exit
-  recovers them (see [`recovery.md`](recovery.md)).
-- `Owned` — `Available` plus `Frozen` plus sats an in-flight operation
+- `Frozen` — sats in `AVAILABLE` or `RETURNED` leaves whose refund timelock
+  is below 100. The coordinator will neither move nor renew them; only a
+  unilateral exit recovers them (see [`recovery.md`](recovery.md)).
+- `Returned` — sats in `RETURNED` leaves, which a failed Lightning send gave
+  back after the operators applied its key tweak. The wallet owns them, but
+  they must be renewed before they can move; every spend path renews them
+  first, as `RenewExhaustedLeavesAsync` does, and they then count as
+  `Available`. A send given back before the tweak, as one the SSP fails at
+  once is, returns its leaves straight to `Available`.
+- `Owned` — `Available`, `Frozen` and `Returned`, plus sats an in-flight operation
   still holds for the wallet, as the reference SDK counts them: outgoing
   transfers, Lightning payments and cooperative exits before the operators
   apply the sender's key tweak, swaps the wallet started and their

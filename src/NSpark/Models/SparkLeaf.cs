@@ -9,7 +9,11 @@ namespace NSpark.Models;
 /// <param name="Id">Unique leaf identifier assigned by the Signing Operators.</param>
 /// <param name="TreeId">Identifier of the tree this leaf belongs to.</param>
 /// <param name="ValueSats">Value of the leaf in satoshis.</param>
-/// <param name="Status">Server-reported status string (e.g. <c>"AVAILABLE"</c>).</param>
+/// <param name="Status">
+/// Server-reported status string: <c>"AVAILABLE"</c>, or <c>"RETURNED"</c> for a leaf a failed
+/// Lightning send gave back after the operators applied its key tweak
+/// (<see cref="SparkLeaf.IsReturned"/>).
+/// </param>
 public sealed record SparkLeaf(string Id, string TreeId, long ValueSats, string Status)
 {
     /// <summary>
@@ -47,20 +51,32 @@ public sealed record SparkLeaf(string Id, string TreeId, long ValueSats, string 
     }
 
     /// <summary>
-    /// Whether the leaf can be transferred, paid, or exited right now without a renewal: its
-    /// refund timelock, rounded down to the 100-block interval, is above the floor the coordinator
-    /// enforces — at least 200. Leaves at 100…199 are renewable (<see cref="IsRenewable"/>);
-    /// <c>BalanceService.GetSpendableLeavesAsync</c> renews them first.
+    /// Whether a failed Lightning send gave this leaf back after the operators applied its key
+    /// tweak (status <c>RETURNED</c>), which leaves the send's HTLC refund as its latest refund. The
+    /// wallet owns it, but the operators will not move it until it is renewed, since that HTLC
+    /// refund can still spend it. A send given back before the tweak returns its leaves
+    /// <c>"AVAILABLE"</c>, with their refunds untouched. Every spend path renews it first
+    /// (<c>BalanceService.GetSpendableLeavesAsync</c>), as <c>RenewalService.RenewExhaustedLeavesAsync</c>
+    /// does.
     /// </summary>
-    public bool IsSpendable => TimelockHelper.IsTransferableRefundTimelock(RefundTimelockBlocks);
+    public bool IsReturned => Status == "RETURNED";
+
+    /// <summary>
+    /// Whether the leaf can be transferred, paid, or exited right now without a renewal: it is not
+    /// <see cref="IsReturned"/>, and its refund timelock, rounded down to the 100-block interval, is
+    /// above the floor the coordinator enforces — at least 200. Leaves at 100…199 are renewable
+    /// (<see cref="IsRenewable"/>); <c>BalanceService.GetSpendableLeavesAsync</c> renews them first.
+    /// </summary>
+    public bool IsSpendable => !IsReturned && TimelockHelper.IsTransferableRefundTimelock(RefundTimelockBlocks);
 
     /// <summary>
     /// Whether the coordinator will renew this leaf's timelocks: its refund timelock is in
-    /// <c>[100, 200)</c>. A leaf below that range is frozen: only a unilateral exit can recover it.
+    /// <c>[100, 200)</c>, or it is <see cref="IsReturned"/> with a refund timelock of at least 100.
+    /// A leaf below 100 is frozen: only a unilateral exit can recover it.
     /// </summary>
     public bool IsRenewable =>
         RefundTimelockBlocks >= TimelockHelper.TimeLockInterval
-        && RefundTimelockBlocks < RenewalService.RenewalThreshold;
+        && (IsReturned || RefundTimelockBlocks < RenewalService.RenewalThreshold);
 
     /// <summary>
     /// Whether the leaf is frozen: its refund timelock is below 100, the minimum the coordinator

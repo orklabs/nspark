@@ -299,6 +299,84 @@ public class RenewalTransactionTests
         RenewalService.Variant(nodeSequence).Should().Be(Enum.Parse<RenewalService.RenewalVariant>(variant));
     }
 
+    /// <summary>A leaf a failed Lightning send returned, with its refunds at <paramref name="refundTimelock"/>.</summary>
+    private static TreeNode ReturnedLeaf(uint refundTimelock, bool withDirectRefund)
+    {
+        var (_, leaf) = ParentAndLeaf();
+        leaf.Status = "RETURNED";
+        leaf.RefundTx = ByteString.CopyFrom(TestTransactions.Tx((1u << 30) | refundTimelock, new RawTransaction.Output(4_045, TestTransactions.P2tr(s_signingPublicKey))));
+        leaf.DirectTx = ByteString.CopyFrom(TestTransactions.Tx((1u << 30) | 2050, 0x44, new RawTransaction.Output(4_045, TestTransactions.P2tr(s_verifyingKey))));
+        leaf.DirectFromCpfpRefundTx = ByteString.CopyFrom(TestTransactions.Tx((1u << 30) | (refundTimelock + 50), new RawTransaction.Output(4_045, TestTransactions.P2tr(s_signingPublicKey))));
+        if (withDirectRefund)
+        {
+            leaf.DirectRefundTx = ByteString.CopyFrom(TestTransactions.Tx((1u << 30) | (refundTimelock + 50), new RawTransaction.Output(3_090, TestTransactions.P2tr(s_signingPublicKey))));
+        }
+
+        return leaf;
+    }
+
+    [TestCase(1800u, 1700u, TestName = "A returned leaf's refunds go one interval below its own")]
+    [TestCase(1740u, 1600u, TestName = "A returned leaf's refunds are rounded down to the interval, as the operators validate them")]
+    [TestCase(301u, 200u)]
+    public void A_returned_leafs_refunds_are_re_signed_lower_on_its_own_node_transactions(uint refundTimelock, uint expected)
+    {
+        var leaf = ReturnedLeaf(refundTimelock, withDirectRefund: true);
+
+        var refunds = RenewalService.DecrementedRefundTransactions(leaf, s_signingPublicKey, SparkNetwork.Mainnet);
+
+        var nodeTxid = RawTransaction.Parse(leaf.NodeTx.Span).Txid;
+        var cpfp = RawTransaction.Parse(refunds.CpfpRefund.Tx);
+        cpfp.Inputs[0].PreviousTxid.Should().Equal(nodeTxid);
+        cpfp.Inputs[0].Sequence.Should().Be((1u << 30) | expected);
+        var directFromCpfp = RawTransaction.Parse(refunds.DirectFromCpfpRefund.Tx);
+        directFromCpfp.Inputs[0].PreviousTxid.Should().Equal(nodeTxid);
+        directFromCpfp.Inputs[0].Sequence.Should().Be((1u << 30) | (expected + 50));
+        var direct = RawTransaction.Parse(refunds.DirectRefund!.Tx);
+        direct.Inputs[0].PreviousTxid.Should().Equal(RawTransaction.Parse(leaf.DirectTx.Span).Txid);
+        direct.Inputs[0].Sequence.Should().Be((1u << 30) | (expected + 50));
+    }
+
+    [Test]
+    public void A_returned_leaf_without_a_direct_refund_gets_none()
+    {
+        var leaf = ReturnedLeaf(1800, withDirectRefund: false);
+
+        RenewalService.DecrementedRefundTransactions(leaf, s_signingPublicKey, SparkNetwork.Mainnet).DirectRefund
+            .Should().BeNull("the operators require a direct job exactly when the leaf holds a direct refund");
+    }
+
+    [TestCase("RETURNED", 301u, "DecrementRefund")]
+    [TestCase("RETURNED", 1800u, "DecrementRefund")]
+    [TestCase("RETURNED", 300u, "RefundTimelock", TestName = "At the operators' threshold a returned leaf renews through its node transaction")]
+    [TestCase("RETURNED", 150u, "RefundTimelock")]
+    [TestCase("AVAILABLE", 1800u, "RefundTimelock")]
+    [TestCase("AVAILABLE", 150u, "RefundTimelock")]
+    public void A_returned_leaf_is_decremented_above_the_operators_threshold(string status, uint refundTimelock, string variant)
+    {
+        var leaf = ReturnedLeaf(refundTimelock, withDirectRefund: true);
+        leaf.Status = status;
+
+        RenewalService.Variant(leaf).Should().Be(Enum.Parse<RenewalService.RenewalVariant>(variant));
+    }
+
+    [Test]
+    public void A_renewal_answer_must_be_the_arm_asked_for_and_carry_the_renewed_leaf()
+    {
+        var decrement = new RenewLeafRequest { LeafId = "leaf", DecrementRefundTimelockSigningJob = new DecrementRefundTimelockSigningJob() };
+        var refund = new RenewLeafRequest { LeafId = "leaf", RenewRefundTimelockSigningJob = new RenewRefundTimelockSigningJob() };
+        var decremented = new RenewLeafResponse { DecrementRefundTimelockResult = new DecrementRefundTimelockResult { Node = new TreeNode { Id = "leaf" } } };
+
+        RenewalService.CheckRenewalResult(decrement, decremented, "leaf");
+        RenewalService.CheckRenewalResult(refund, new RenewLeafResponse { RenewRefundTimelockResult = new RenewRefundTimelockResult { Node = new TreeNode() } }, "leaf");
+
+        var otherArm = () => RenewalService.CheckRenewalResult(refund, decremented, "leaf");
+        otherArm.Should().Throw<SparkUntrustedResponseException>();
+        var noLeaf = () => RenewalService.CheckRenewalResult(decrement, new RenewLeafResponse { DecrementRefundTimelockResult = new DecrementRefundTimelockResult() }, "leaf");
+        noLeaf.Should().Throw<SparkUntrustedResponseException>();
+        var noResult = () => RenewalService.CheckRenewalResult(decrement, new RenewLeafResponse(), "leaf");
+        noResult.Should().Throw<SparkUntrustedResponseException>();
+    }
+
     [Test]
     public void A_renewal_is_keyed_by_the_txid_of_the_refund_it_replaces_as_in_the_reference_SDK()
     {

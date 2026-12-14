@@ -283,16 +283,24 @@ internal sealed class FakeOperatorState
     }
 
     /// <summary>The page the operators return: every node without a limit, else at most 100 from <c>offset</c>.</summary>
-    internal IReadOnlyList<TreeNode> NodesPage(long limit, long offset)
+    internal IReadOnlyList<TreeNode> NodesPage(long limit, long offset, IReadOnlyCollection<TreeNodeStatus> statuses)
     {
         lock (_gate)
         {
             _nodePages.Add((limit, offset));
-            var start = (int)Math.Min(offset, _nodes.Count);
-            var end = limit > 0 ? (int)Math.Min(start + Math.Min(limit, 100), _nodes.Count) : _nodes.Count;
-            return _nodes.GetRange(start, end - start);
+
+            // Only the statuses asked for, when any are, as the operators filter an owner query.
+            var names = statuses.Select(StatusName).ToHashSet(StringComparer.Ordinal);
+            var matching = names.Count == 0 ? _nodes : _nodes.Where(n => names.Contains(n.Status)).ToList();
+            var start = (int)Math.Min(offset, matching.Count);
+            var end = limit > 0 ? (int)Math.Min(start + Math.Min(limit, 100), matching.Count) : matching.Count;
+            return matching.GetRange(start, end - start);
         }
     }
+
+    /// <summary>A node status as the operators spell it on a node (<c>TransferLocked</c> → <c>TRANSFER_LOCKED</c>).</summary>
+    private static string StatusName(TreeNodeStatus status) =>
+        string.Concat(status.ToString().Select((c, i) => i > 0 && char.IsUpper(c) ? $"_{c}" : $"{c}")).ToUpperInvariant();
 
     /// <summary>
     /// What <c>tree_query_handler.go</c> answers: without a limit or offset, every unused address;
@@ -571,7 +579,7 @@ internal sealed class FakeOperatorHandler : HttpMessageHandler
             {
                 var query = QueryNodesRequest.Parser.ParseFrom(payload);
                 var response = new QueryNodesResponse { Offset = -1 };
-                foreach (var node in _state.NodesPage(query.Limit, query.Offset))
+                foreach (var node in _state.NodesPage(query.Limit, query.Offset, query.Statuses))
                 {
                     response.Nodes[node.Id] = node;
                 }

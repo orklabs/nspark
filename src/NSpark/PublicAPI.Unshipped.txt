@@ -1174,6 +1174,9 @@ NSpark.Models.SparkTransfer.ValueReceivedByWalletSats.get -> long
 NSpark.Models.SparkTransfer.ValueReceivedByWalletSats.init -> void
 NSpark.Models.SparkTransfer.ValueSentByWalletSats.get -> long
 NSpark.Models.SparkTransfer.ValueSentByWalletSats.init -> void
+NSpark.Models.SatsBalance.Returned.get -> long
+NSpark.Models.SatsBalance.Returned.init -> void
+NSpark.Models.SparkLeaf.IsReturned.get -> bool
 NSpark.Exceptions.SparkSendOutcomeUnknownException
 NSpark.Exceptions.SparkSendOutcomeUnknownException.SendError.get -> System.Exception!
 NSpark.Exceptions.SparkSendOutcomeUnknownException.SparkSendOutcomeUnknownException(string! operation, string! transferId, System.Exception! sendError) -> void

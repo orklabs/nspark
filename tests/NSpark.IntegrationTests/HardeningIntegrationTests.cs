@@ -647,6 +647,314 @@ public class HardeningIntegrationTests
         }
     }
 
+    private const string UnpayableInvoiceMemo = "nspark returned-leaf test";
+
+    /// <summary>BOLT-11's payment-secret example and the key that signs every example in the spec.</summary>
+    private const string Bolt11SpecInvoice =
+        "lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql";
+    private const string Bolt11SpecPayee = "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad";
+    private const ulong UnpayableAmountSats = 10;
+
+    /// <summary>The highest fee quote the returned-leaf test accepts, and the cap it pays under.</summary>
+    private const long MaxUnpayableFeeSats = 100;
+
+    /// <summary>
+    /// The invoice the returned-leaf test pays: from a node that does not exist, behind the SSP's
+    /// own Lightning node over a channel that does not exist. It must be well formed for nspark's
+    /// decoder, carry no Spark fallback, be signed as BOLT-11 signs, and be quoted by the SSP, whose
+    /// pathfinding refuses a payee no route reaches. No leaf moves.
+    /// </summary>
+    [Test]
+    public async Task An_invoice_from_a_node_that_does_not_exist_is_well_formed_and_quoted_by_the_SSP()
+    {
+        using var cts = Timeout(TimeSpan.FromMinutes(2));
+        var sspNode = await SspLightningNodeAsync(_walletA, cts.Token);
+        var invoice = UnpayableInvoice.Create(UnpayableAmountSats, UnpayableInvoiceMemo, TimeSpan.FromMinutes(30), behind: sspNode);
+
+        var decoded = Bolt11Invoice.Decode(invoice.PaymentRequest);
+        Assert.Multiple(() =>
+        {
+            Assert.That(decoded.Network, Is.EqualTo(Bolt11Network.Mainnet));
+            Assert.That(decoded.AmountMsat, Is.EqualTo(UnpayableAmountSats * 1000));
+            Assert.That(decoded.PaymentHash, Is.EqualTo(invoice.PaymentHash));
+            Assert.That(decoded.PaymentSecret, Is.EqualTo(invoice.PaymentSecret));
+            Assert.That(decoded.Description, Is.EqualTo(UnpayableInvoiceMemo));
+            Assert.That(decoded.ExpirySeconds, Is.EqualTo(1800UL));
+            Assert.That(decoded.SparkFallback, Is.Null, "the route hint must not read as a Spark identity");
+            Assert.That(UnpayableInvoice.RecoverPayee(Bolt11SpecInvoice), Is.EqualTo(new PubKey(Bolt11SpecPayee)), "recovery reads the spec's payee");
+            Assert.That(UnpayableInvoice.RecoverPayee(invoice.PaymentRequest), Is.EqualTo(invoice.Payee), "the invoice is signed as the spec signs");
+        });
+
+        var fee = await _walletA.GetLightningSendFeeEstimateAsync(invoice.PaymentRequest, ct: cts.Token);
+        TestContext.Out.WriteLine(
+            $"{invoice.PaymentRequest}\npayee {invoice.Payee} behind the SSP's node {sspNode} over {invoice.ShortChannelId}: the SSP quotes {fee} sats");
+        Assert.That(fee, Is.InRange(0L, MaxUnpayableFeeSats));
+    }
+
+    /// <summary>
+    /// Pays an invoice from a node that does not exist, behind the SSP's own Lightning node over a
+    /// channel that does not exist (<see cref="UnpayableInvoice"/>): the SSP finds a route, the
+    /// payment fails at the missing channel, and the operators give the send back. Every sat must
+    /// come back, in the leaves the send took, and those leaves must reach the other wallet and come
+    /// back. How they come back depends on how far the send got. One the SSP fails before the
+    /// operators apply its key tweak, as it fails this one, comes back as the same AVAILABLE leaves
+    /// with their refunds untouched: its HTLC refunds sit 30 and 15 blocks below those refunds,
+    /// above where the next owner's refund goes, so the leaves move as they are. One failed after
+    /// the tweak comes back as RETURNED leaves, counted in <see cref="SatsBalance.Returned"/> and
+    /// not spendable until the spend path renews them. A send not given back within ten minutes
+    /// keeps its sats with the operators: the test reports it, and a later run spends any RETURNED
+    /// leaves it finds instead of paying again.
+    /// </summary>
+    [Test, Explicit(MovesSats)]
+    public async Task A_failed_Lightning_send_gives_back_every_sat_in_leaves_that_can_be_spent_again()
+    {
+        using var cts = Timeout(TimeSpan.FromMinutes(20));
+        var ct = cts.Token;
+
+        SparkWallet sender, receiver;
+        string label;
+        List<SparkLeaf> toSpend;
+        if (await WalletWithReturnedLeavesAsync(ct) is { } held)
+        {
+            (sender, receiver, label) = held;
+            TestContext.Out.WriteLine($"[{label}] holds RETURNED leaves from an earlier send: renewing and spending those");
+            toSpend = await RenewReturnedLeavesAsync(sender, (await sender.GetLeavesAsync(ct)).Where(l => l.IsReturned).ToList(), ct);
+        }
+        else
+        {
+            var pair = await MakePairAsync(ct);
+            (sender, receiver, label) = (pair.Sender, pair.Receiver, pair.SenderLabel);
+            var sspNode = await SspLightningNodeAsync(receiver, ct);
+            var invoice = UnpayableInvoice.Create(UnpayableAmountSats, UnpayableInvoiceMemo, TimeSpan.FromMinutes(30), behind: sspNode);
+            long fee;
+            try
+            {
+                fee = await sender.GetLightningSendFeeEstimateAsync(invoice.PaymentRequest, ct: ct);
+            }
+            catch (SparkSspException ex)
+            {
+                Assert.Inconclusive($"The SSP will not quote a payment to a node that does not exist ({ex.Message}). No leaf moved.");
+                return;
+            }
+
+            if (fee > MaxUnpayableFeeSats)
+            {
+                Assert.Inconclusive($"The SSP quotes {fee} sats to pay a node that does not exist; not locking that much. No leaf moved.");
+                return;
+            }
+
+            RequireSpendable(pair, (long)UnpayableAmountSats + MaxUnpayableFeeSats);
+            var before = (await sender.GetBalanceAsync(ct)).SatsBalance;
+            var transferId = Guid.NewGuid().ToString("D");
+            TestContext.Out.WriteLine(
+                $"[{label}] paying {invoice.PaymentRequest} (behind {sspNode} over {invoice.ShortChannelId}, fee quote {fee} sats) under transfer {transferId}");
+            string? requestId = null;
+            try
+            {
+                requestId = await sender.PayLightningInvoiceAsync(
+                    invoice.PaymentRequest, maxFeeSats: MaxUnpayableFeeSats, transferId: transferId, ct: ct);
+                TestContext.Out.WriteLine($"  the SSP took it as request {requestId}");
+            }
+            catch (SparkLightningSendIncompleteException ex)
+            {
+                // Refused or unanswered: the operators hold the swap until it comes back.
+                TestContext.Out.WriteLine($"  the SSP did not take it: {ex.Message}");
+            }
+
+            var send = await WaitForLightningSendToEndAsync(sender, transferId, requestId, TimeSpan.FromMinutes(10), ct);
+            if (send is null)
+            {
+                var unchanged = (await sender.GetBalanceAsync(ct)).SatsBalance;
+                Assert.That(unchanged.Owned, Is.EqualTo(before.Owned), "a send the operators never took must cost nothing");
+                Assert.Inconclusive("The operators hold no send under the transfer id, so nothing came back.");
+                return;
+            }
+
+            Assert.That(send.IsPaid, Is.False, "an invoice nobody can settle was reported paid");
+            if (!send.IsReturned)
+            {
+                Assert.Inconclusive(
+                    $"Lightning send {transferId} is still in flight after ten minutes. Its sats stay with the operators " +
+                    "until it comes back; check it with Past_Lightning_sends_are_found_by_transfer_id_and_by_payment_hash.");
+                return;
+            }
+
+            // The leaves the send took, as the operators recorded them when they took them.
+            var taken = (await sender.QueryTransferByIdAsync(transferId, ct)).Leaves;
+            var back = await WaitForLeavesAsync(sender, taken.Select(l => l.Leaf.Id).ToList(), TimeSpan.FromMinutes(1), ct);
+            var after = (await sender.GetBalanceAsync(ct)).SatsBalance;
+            TestContext.Out.WriteLine($"  the send took {send.Transfer?.ValueSentByWalletSats} sats in {taken.Count} leaves; {back.Count} are back");
+            Assert.Multiple(() =>
+            {
+                Assert.That(back.Select(l => l.Id), Is.EquivalentTo(taken.Select(l => l.Leaf.Id)), "the leaves the send took come back");
+                Assert.That(back.Sum(l => l.ValueSats), Is.EqualTo(send.Transfer?.ValueSentByWalletSats), "with every sat");
+                Assert.That(after.Owned, Is.EqualTo(before.Owned), "a failed send costs nothing");
+            });
+
+            if (back.Any(l => l.IsReturned))
+            {
+                toSpend = await RenewReturnedLeavesAsync(sender, back, ct);
+            }
+            else
+            {
+                // Given back before the key tweak: the refunds they left with, which the send's
+                // HTLC refunds sit below and the next owner's refund goes below in turn.
+                foreach (var takenLeaf in taken)
+                {
+                    var leaf = back.Single(l => l.Id == takenLeaf.Leaf.Id);
+                    var refund = Timelock(takenLeaf.Leaf.RefundTx.ToByteArray());
+                    var htlcRefunds = new[] { takenLeaf.IntermediateRefundTx, takenLeaf.IntermediateDirectRefundTx, takenLeaf.IntermediateDirectFromCpfpRefundTx }
+                        .Where(tx => !tx.IsEmpty)
+                        .Select(tx => (long)Timelock(tx.ToByteArray()))
+                        .ToList();
+                    var nextRefund = (long)TimelockHelper.RoundedTimelock(refund) - TimelockHelper.TimeLockInterval;
+                    TestContext.Out.WriteLine(
+                        $"  leaf {leaf.Id}: {leaf.ValueSats} sats {leaf.Status}, refund {leaf.RefundTimelockBlocks} (left with {refund}), " +
+                        $"HTLC refunds {string.Join("/", htlcRefunds)}, next refund {nextRefund}");
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(leaf.Status, Is.EqualTo("AVAILABLE"), leaf.Id);
+                        Assert.That(leaf.RefundTimelockBlocks, Is.EqualTo(refund), $"{leaf.Id}: a send given back before its key tweak leaves the refund untouched");
+                        Assert.That(leaf.IsSpendable, Is.True, leaf.Id);
+                        Assert.That(htlcRefunds, Is.Not.Empty.And.All.GreaterThan(nextRefund), $"{leaf.Id}: the next owner's refund must come before the HTLC refunds");
+                    });
+                }
+
+                toSpend = back;
+            }
+        }
+
+        // The leaves move: to the other wallet, and the same sats back.
+        var sats = toSpend.Sum(l => l.ValueSats);
+        var receiverBefore = (await receiver.GetBalanceAsync(ct)).SatsBalance;
+        await sender.TransferLeavesAsync(
+            toSpend, receiver.IdentityPublicKey, new TransferService.SendAttempt(Guid.NewGuid().ToString("D"), EarlierAttempt: false), ct);
+        var receiverAfter = await ClaimUntilAsync(receiver, receiverBefore.Owned + sats, ct);
+        Assert.That(receiverAfter.Owned, Is.EqualTo(receiverBefore.Owned + sats), "the leaves arrive in full");
+
+        var senderBeforeBack = (await sender.GetBalanceAsync(ct)).SatsBalance;
+        await receiver.SendAsync(sender.GetSparkAddress(), sats, ct);
+        var senderAfterBack = await ClaimUntilAsync(sender, senderBeforeBack.Owned + sats, ct);
+        Assert.That(senderAfterBack.Owned, Is.EqualTo(senderBeforeBack.Owned + sats), "and the same sats come back");
+        TestContext.Out.WriteLine($"[{label}] the {sats} sats the failed send gave back went to the other wallet and back");
+    }
+
+    /// <summary>
+    /// Renews <paramref name="leaves"/>, the RETURNED ones among them, through the spend path:
+    /// RETURNED leaves must be counted in <see cref="SatsBalance.Returned"/>, unspendable and
+    /// renewable before, and every leaf spendable under its own id after, with nothing lost.
+    /// </summary>
+    private static async Task<List<SparkLeaf>> RenewReturnedLeavesAsync(SparkWallet wallet, List<SparkLeaf> leaves, CancellationToken ct)
+    {
+        var before = (await wallet.GetBalanceAsync(ct)).SatsBalance;
+        var returned = leaves.Where(l => l.IsReturned).ToList();
+        foreach (var leaf in returned)
+        {
+            var renewal = leaf.RefundTimelockBlocks > RenewalService.DecrementRefundThreshold ? "decrement its refunds" : "renew its node";
+            TestContext.Out.WriteLine($"  RETURNED leaf {leaf.Id}: {leaf.ValueSats} sats, refund timelock {leaf.RefundTimelockBlocks}, will {renewal}");
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(before.Returned, Is.EqualTo(returned.Sum(l => l.ValueSats)));
+            Assert.That(returned.Where(l => l.IsSpendable), Is.Empty, "a RETURNED leaf must be renewed before it moves");
+            Assert.That(returned.Where(l => !l.IsRenewable), Is.Empty, "the operators renew a RETURNED leaf at 100 blocks or more");
+        });
+
+        // Any spend renews them first.
+        var renewed = (await wallet.GetSpendableLeavesAsync(ct)).Where(l => leaves.Any(r => r.Id == l.Id)).ToList();
+        var after = (await wallet.GetBalanceAsync(ct)).SatsBalance;
+        Assert.Multiple(() =>
+        {
+            Assert.That(renewed.Select(l => l.Id), Is.EquivalentTo(leaves.Select(l => l.Id)), "the spend path renews every RETURNED leaf, which keeps its id");
+            Assert.That(after.Returned, Is.Zero);
+            Assert.That(after.Owned, Is.EqualTo(before.Owned), "renewing costs nothing");
+        });
+        return renewed;
+    }
+
+    private static uint Timelock(byte[] tx) => TimelockHelper.ParseSequence(tx) & 0xFFFF;
+
+    /// <summary>
+    /// The Lightning node the SSP receives on: the payee of an invoice it issues to
+    /// <paramref name="wallet"/>, which nobody pays.
+    /// </summary>
+    private static async Task<PubKey> SspLightningNodeAsync(SparkWallet wallet, CancellationToken ct)
+    {
+        var invoice = await wallet.CreateLightningInvoiceAsync(10, "nspark: find the SSP's node", ct: ct);
+        return UnpayableInvoice.RecoverPayee(invoice.PaymentRequest);
+    }
+
+    /// <summary>The first test wallet that holds RETURNED leaves, with the other one; null if neither does.</summary>
+    private async Task<(SparkWallet Owner, SparkWallet Other, string Label)?> WalletWithReturnedLeavesAsync(CancellationToken ct)
+    {
+        if ((await _walletA.GetLeavesAsync(ct)).Any(l => l.IsReturned))
+        {
+            return (_walletA, _walletB, "A");
+        }
+
+        if ((await _walletB.GetLeavesAsync(ct)).Any(l => l.IsReturned))
+        {
+            return (_walletB, _walletA, "B");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The Lightning send under <paramref name="transferId"/> once it is paid or given back, or as
+    /// it stands when <paramref name="patience"/> runs out. Null when the operators show no send
+    /// under the id for 30 s. Prints each change of the HTLC, its transfer and, when the SSP took
+    /// the send as <paramref name="requestId"/>, the SSP's own status.
+    /// </summary>
+    private static async Task<LightningSend?> WaitForLightningSendToEndAsync(
+        SparkWallet wallet, string transferId, string? requestId, TimeSpan patience, CancellationToken ct)
+    {
+        var started = DateTimeOffset.UtcNow;
+        string? lastSeen = null;
+        while (true)
+        {
+            var send = (await wallet.GetLightningSendsByTransferIdAsync([transferId], ct)).SingleOrDefault();
+            var sspStatus = requestId is null ? null : (await wallet.GetLightningSendStatusAsync(requestId, ct))?.Status;
+            var waited = DateTimeOffset.UtcNow - started;
+            var seen = $"HTLC {send?.Status ?? "none"}, transfer {send?.Transfer?.Status ?? "none"}, SSP {sspStatus ?? "-"}";
+            if (seen != lastSeen)
+            {
+                TestContext.Out.WriteLine($"  after {waited.TotalSeconds:0} s: {seen}");
+                lastSeen = seen;
+            }
+
+            if (send is { IsPaid: true } or { IsReturned: true }
+                || waited >= patience
+                || (send is null && waited >= TimeSpan.FromSeconds(30)))
+            {
+                return send;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+        }
+    }
+
+    /// <summary>
+    /// The wallet's leaves among <paramref name="ids"/> once all of them are there, or those that
+    /// are when <paramref name="patience"/> runs out.
+    /// </summary>
+    private static async Task<List<SparkLeaf>> WaitForLeavesAsync(
+        SparkWallet wallet, List<string> ids, TimeSpan patience, CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow + patience;
+        while (true)
+        {
+            var found = (await wallet.GetLeavesAsync(ct)).Where(l => ids.Contains(l.Id)).ToList();
+            if (found.Count == ids.Count || DateTimeOffset.UtcNow >= deadline)
+            {
+                return found;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+        }
+    }
+
     [Test, Explicit(MovesSats)]
     public async Task An_invoice_pasted_in_upper_case_with_surrounding_whitespace_is_paid_as_validated()
     {

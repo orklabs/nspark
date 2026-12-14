@@ -533,7 +533,7 @@ internal static class LightningValidator
             || transfer.Status is Proto.TransferStatus.Returned or Proto.TransferStatus.Expired)
         {
             throw new ArgumentException(
-                $"The Lightning send of transfer {transferId} failed and was returned; pay again with a new transferId.",
+                $"The Lightning send of transfer {transferId} failed and its leaves were returned to this wallet; they are spendable again once renewed, which the next payment does. Pay again with a new transferId.",
                 nameof(transferId));
         }
 

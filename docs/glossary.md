@@ -120,6 +120,14 @@ NSpark derives preimages deterministically from the transfer id via
 `HMAC-SHA256(htlcPreimageKey, transferId)` so they can be recovered
 after a crash.
 
+**RETURNED** — Leaf status of a leaf a failed Lightning send gave back after
+the operators applied its key tweak, so that the send's HTLC refund is its
+latest refund. The wallet owns it (`SparkLeaf.IsReturned`, counted in
+`SatsBalance.Returned`), but the operators move it only once it is renewed,
+since that HTLC refund could still spend it. Every spend path renews it first.
+A send given back before the tweak, as one the SSP fails at once is, returns
+its leaves `AVAILABLE`, with their refunds untouched.
+
 **Signing Operator (SO)** — One of the N entities that holds a share of
 each leaf's FROST signing key. NSpark talks to three on mainnet by
 default (Lightspark, Breez, Flashnet). See `SparkOptions.SigningOperators`.

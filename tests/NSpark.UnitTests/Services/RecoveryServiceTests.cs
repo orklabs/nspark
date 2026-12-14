@@ -43,6 +43,18 @@ public sealed class RecoveryServiceTests
     }
 
     [Test]
+    public void A_leaf_a_failed_Lightning_send_returned_is_in_the_snapshot()
+    {
+        var root = MakeNode("root", parent: null, owner: Me, status: "SPLITTED");
+        var returned = MakeNode("returned", parent: "root", owner: Me, status: "RETURNED", value: 700);
+
+        var snapshot = RecoveryService.BuildRecoverySnapshot(ToMap(root, returned), Me, "MAINNET");
+
+        snapshot.Leaves.Should().ContainSingle().Which.Id.Should().Be("returned");
+        snapshot.TotalLeafSats.Should().Be(700);
+    }
+
+    [Test]
     public void Missing_parents_are_detected_so_the_repair_pass_can_refetch_them()
     {
         // Leaf references a parent the bulk query omitted (legacy-root gotcha).

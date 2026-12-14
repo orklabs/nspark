@@ -83,6 +83,59 @@ public sealed class SpendableLeavesTests
 
         balance.Locked.Should().Be(300);
         new SatsBalance(1, 1, 0).Frozen.Should().Be(0, "the fourth field defaults to zero for existing callers");
+        (balance with { Owned = 2_000, Returned = 200 }).Locked.Should().Be(300, "returned sats are owned, not locked");
+    }
+
+    [TestCase(1800u, true, false, TestName = "A returned leaf is renewable whatever its timelock")]
+    [TestCase(Bit30 | 301u, true, false)]
+    [TestCase(150u, true, false)]
+    [TestCase(100u, true, false)]
+    [TestCase(99u, false, true, TestName = "A returned leaf below 100 is frozen like any other")]
+    public void A_returned_leaf_is_never_spendable_until_renewed(uint sequence, bool renewable, bool frozen)
+    {
+        var leaf = MakeLeaf("returned", 1_000, sequence, "RETURNED");
+
+        leaf.IsReturned.Should().BeTrue();
+        leaf.IsSpendable.Should().BeFalse("the failed send's HTLC refund can still spend it");
+        leaf.IsRenewable.Should().Be(renewable);
+        leaf.IsFrozen.Should().Be(frozen);
+        MakeLeaf("available", 1_000, sequence).IsReturned.Should().BeFalse();
+    }
+
+    [Test]
+    public void SummarizeNodes_counts_returned_leaves_as_owned_but_not_available()
+    {
+        var nodes = new Dictionary<string, TreeNode>
+        {
+            ["spendable"] = Node("spendable", 1_000, "AVAILABLE", 2000),
+            ["returned"] = Node("returned", 400, "RETURNED", 1800),
+            ["returned-frozen"] = Node("returned-frozen", 30, "RETURNED", 50),
+        };
+
+        var summary = BalanceService.SummarizeNodes(nodes);
+
+        summary.Available.Should().Be(1_000);
+        summary.Returned.Should().Be(400);
+        summary.Frozen.Should().Be(30, "a leaf below 100 cannot be renewed, returned or not");
+        summary.Leaves.Select(l => l.Id).Should().BeEquivalentTo(["spendable", "returned", "returned-frozen"]);
+    }
+
+    [Test]
+    public void Renewal_takes_every_returned_leaf_it_can_and_reports_the_frozen_ones()
+    {
+        var leaves = new[]
+        {
+            MakeLeaf("fresh", 1_000, 2000),
+            MakeLeaf("low", 1_000, 150),
+            MakeLeaf("returned", 1_000, 1800, "RETURNED"),
+            MakeLeaf("returned-frozen", 1_000, 50, "RETURNED"),
+            MakeLeaf("frozen", 1_000, 50),
+        };
+
+        var (renewable, stuck) = RenewalService.RenewalCandidates(leaves);
+
+        renewable.Select(l => l.Id).Should().Equal("low", "returned");
+        stuck.Select(l => l.Id).Should().Equal("returned-frozen", "frozen");
     }
 
     [Test]
@@ -112,8 +165,8 @@ public sealed class SpendableLeavesTests
         RefundTx = ByteString.CopyFrom(MakeRawTx(refundSequence)),
     };
 
-    private static SparkLeaf MakeLeaf(string id, long value, uint refundSequence) =>
-        new(id, "tree", value, "AVAILABLE") { Node = Node(id, (ulong)value, "AVAILABLE", refundSequence) };
+    private static SparkLeaf MakeLeaf(string id, long value, uint refundSequence, string status = "AVAILABLE") =>
+        new(id, "tree", value, status) { Node = Node(id, (ulong)value, status, refundSequence) };
 
     /// <summary>Minimal single-input legacy tx: version, one input with an empty script and the given nSequence.</summary>
     private static byte[] MakeRawTx(uint sequence)

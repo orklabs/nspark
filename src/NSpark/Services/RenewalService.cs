@@ -26,9 +26,22 @@ public static class RenewalService
     /// </summary>
     internal const uint RenewalThreshold = 200;
 
+    /// <summary>
+    /// The operators refuse to decrement a returned leaf's refunds at or below this refund
+    /// timelock (the reference SDK's <c>OPERATOR_RENEW_TIMELOCK_THRESHOLD</c>); such a leaf renews
+    /// through its node transaction instead.
+    /// </summary>
+    internal const uint DecrementRefundThreshold = 300;
+
     /// <summary>The renewal the coordinator accepts for a leaf.</summary>
     internal enum RenewalVariant
     {
+        /// <summary>
+        /// A returned leaf's refunds re-signed one interval lower, its node transactions kept
+        /// (<c>decrement_refund_timelock</c>).
+        /// </summary>
+        DecrementRefund,
+
         /// <summary>Another zero-timelock node (L1-deposit roots, final-sequence roots).</summary>
         ZeroTimelock,
 
@@ -40,12 +53,16 @@ public static class RenewalService
     }
 
     /// <summary>
-    /// Renew every leaf whose refund timelock has run low (&lt; 200 blocks).
+    /// Renew every leaf whose refund timelock has run low (&lt; 200 blocks), and every leaf a failed
+    /// Lightning send gave back (<see cref="SparkLeaf.IsReturned"/>).
     /// </summary>
     /// <remarks>
-    /// Three protocol variants, chosen per leaf like the reference SDK does
-    /// (<see cref="Variant"/>):
+    /// Four protocol variants, chosen per leaf like the reference SDK does
+    /// (<see cref="Variant(TreeNode)"/>):
     /// <list type="bullet">
+    ///   <item><description>a returned leaf with a refund timelock above 300 →
+    ///   <c>decrement_refund_timelock</c> (re-signs its refunds one interval lower, below the
+    ///   failed send's HTLC refund); at 300 or below, the variants that follow</description></item>
     ///   <item><description>node timelock == 0, or a final node sequence → <c>renew_node_zero_timelock</c> (L1-deposit roots)</description></item>
     ///   <item><description>node timelock &lt; 200 → <c>renew_node_timelock</c> (splices in a
     ///   zero-timelock "split node", resets node+refund to 2000)</description></item>
@@ -68,8 +85,10 @@ public static class RenewalService
     }
 
     /// <summary>
-    /// Split leaves into those the coordinator will renew (refund timelock in <c>[100, 200)</c>)
-    /// and those it will not (below 100), which only a unilateral exit can recover.
+    /// Split the leaves that need renewing into those the coordinator will renew
+    /// (<see cref="SparkLeaf.IsRenewable"/>: refund timelock in <c>[100, 200)</c>, or returned at
+    /// 100 or more) and those it will not (<see cref="SparkLeaf.IsFrozen"/>: below 100), which only
+    /// a unilateral exit can recover.
     /// </summary>
     internal static (IReadOnlyList<SparkLeaf> Renewable, IReadOnlyList<SparkLeaf> Stuck) RenewalCandidates(
         IEnumerable<SparkLeaf> leaves)
@@ -78,17 +97,11 @@ public static class RenewalService
         var stuck = new List<SparkLeaf>();
         foreach (var leaf in leaves)
         {
-            var timelock = leaf.RefundTimelockBlocks;
-            if (timelock >= RenewalThreshold)
-            {
-                continue;
-            }
-
-            if (timelock >= TimelockHelper.TimeLockInterval)
+            if (leaf.IsRenewable)
             {
                 renewable.Add(leaf);
             }
-            else
+            else if (leaf.IsFrozen)
             {
                 stuck.Add(leaf);
             }
@@ -98,9 +111,9 @@ public static class RenewalService
     }
 
     /// <summary>
-    /// Renew the renewable leaves among <paramref name="leaves"/> (refund timelock in
-    /// <c>[100, 200)</c>) and report the ones below the renewal minimum as failures. Each renewal
-    /// is independent: one failing leaf never stops the others.
+    /// Renew the renewable leaves among <paramref name="leaves"/> (<see cref="RenewalCandidates"/>)
+    /// and report the ones below the renewal minimum as failures. Each renewal is independent: one
+    /// failing leaf never stops the others.
     /// </summary>
     internal static async Task<SparkLeafRenewal> RenewLeavesAsync(
         this SparkWallet wallet,
@@ -181,6 +194,23 @@ public static class RenewalService
         return nodeTimelock < RenewalThreshold ? RenewalVariant.NodeTimelock : RenewalVariant.RefundTimelock;
     }
 
+    /// <summary>
+    /// The renewal the coordinator accepts for a leaf, as the reference SDK's leaf manager picks
+    /// it: a returned leaf whose refund timelock is above <see cref="DecrementRefundThreshold"/>
+    /// has its refunds decremented; any other leaf renews by its node transaction's sequence
+    /// (<see cref="Variant(uint)"/>).
+    /// </summary>
+    internal static RenewalVariant Variant(TreeNode node)
+    {
+        if (node.Status == "RETURNED"
+            && (TimelockHelper.ParseSequence(node.RefundTx.ToByteArray()) & 0xFFFF) > DecrementRefundThreshold)
+        {
+            return RenewalVariant.DecrementRefund;
+        }
+
+        return Variant(TimelockHelper.ParseSequence(node.NodeTx.ToByteArray()));
+    }
+
     private static async Task RenewLeafAsync(
         SparkWallet wallet,
         SparkService.SparkServiceClient client,
@@ -188,7 +218,13 @@ public static class RenewalService
         Dictionary<string, TreeNode> parents,
         CancellationToken ct)
     {
-        var variant = Variant(TimelockHelper.ParseSequence(node.NodeTx.ToByteArray()));
+        var variant = Variant(node);
+        if (variant == RenewalVariant.DecrementRefund)
+        {
+            await DecrementRefundTimelockAsync(wallet, client, node, ct).ConfigureAwait(false);
+            return;
+        }
+
         if (variant == RenewalVariant.ZeroTimelock)
         {
             await RenewZeroTimelockNodeAsync(wallet, client, node, ct).ConfigureAwait(false);
@@ -212,6 +248,54 @@ public static class RenewalService
     }
 
     // ── Variants ──
+
+    /// <summary>
+    /// A returned leaf's renewal (the reference SDK's <c>decrementRefundTxn</c>): its refunds
+    /// re-signed one interval lower, below the failed send's HTLC refund, its node transactions
+    /// kept.
+    /// </summary>
+    private static async Task DecrementRefundTimelockAsync(
+        SparkWallet wallet,
+        SparkService.SparkServiceClient client,
+        TreeNode node,
+        CancellationToken ct)
+    {
+        var context = await CreateContextAsync(wallet, node, ct).ConfigureAwait(false);
+        var refunds = DecrementedRefundTransactions(node, context.SigningPublicKey, wallet.Options.Network);
+
+        // The operators require each direct job exactly when the leaf holds that refund.
+        var specs = new List<(string Slot, byte[] Tx, byte[] Sighash)>
+        {
+            ("cpfp", refunds.CpfpRefund.Tx, refunds.CpfpRefund.Sighash),
+        };
+        if (refunds.DirectRefund is { } direct)
+        {
+            specs.Add(("direct", direct.Tx, direct.Sighash));
+        }
+        if (!node.DirectFromCpfpRefundTx.IsEmpty)
+        {
+            specs.Add(("directFromCpfp", refunds.DirectFromCpfpRefund.Tx, refunds.DirectFromCpfpRefund.Sighash));
+        }
+
+        var jobs = await SignRenewalJobsAsync(wallet, client, specs, context, ct).ConfigureAwait(false);
+
+        var decrementJob = new DecrementRefundTimelockSigningJob { RefundTxSigningJob = jobs["cpfp"] };
+        if (jobs.TryGetValue("direct", out var directJob))
+        {
+            decrementJob.DirectRefundTxSigningJob = directJob;
+        }
+        if (jobs.TryGetValue("directFromCpfp", out var directFromCpfpJob))
+        {
+            decrementJob.DirectFromCpfpRefundTxSigningJob = directFromCpfpJob;
+        }
+
+        var request = new RenewLeafRequest
+        {
+            LeafId = node.Id,
+            DecrementRefundTimelockSigningJob = decrementJob,
+        };
+        await SubmitRenewalAsync(wallet, client, request, node, ct).ConfigureAwait(false);
+    }
 
     /// <summary>Refund-only renewal: new node tx with timelock −100, fresh refunds at 2000.</summary>
     private static async Task RenewRefundTimelockAsync(
@@ -468,6 +552,28 @@ public static class RenewalService
         return new RenewalTransactions(null, nodePair, refunds);
     }
 
+    /// <summary>
+    /// A returned leaf's decremented refunds, paying its own key (the reference SDK's
+    /// <c>createDecrementRefundSigningJobs</c>): the refund timelock rounded down to the interval,
+    /// minus 100, and the direct refunds 50 above. They spend the leaf's current node
+    /// transactions; a direct refund only when the leaf holds one.
+    /// </summary>
+    internal static SparkRefundTxTrio DecrementedRefundTransactions(
+        TreeNode node,
+        byte[] signingPublicKey,
+        SparkNetwork network)
+    {
+        var (sequence, directSequence) = TimelockHelper.ComputeNextSequences(node.RefundTx.ToByteArray(), Operation, node.Id);
+        return SparkTxBuilder.RefundTxTrio(
+            node.NodeTx.ToByteArray(),
+            directNodeTx: node.DirectRefundTx.IsEmpty ? null : TimelockHelper.DirectNodeTxForRefund(node),
+            vout: 0,
+            receivingPublicKey: signingPublicKey,
+            network: FrostSigningHelper.GetNetworkString(network),
+            sequence: sequence,
+            directSequence: directSequence);
+    }
+
     /// <summary>Refunds at the initial timelock (2000) spending a renewed node pair.</summary>
     private static SparkRefundTxTrio InitialRefunds(SparkNodeTxPair nodePair, byte[] signingPublicKey, SparkNetwork network) =>
         SparkTxBuilder.RefundTxTrio(
@@ -538,9 +644,35 @@ public static class RenewalService
         var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
         headers.Add(IdempotencyKeyHeader, RenewalIdempotencyKey(node));
         var response = await client.renew_leafAsync(request, headers, cancellationToken: ct).ConfigureAwait(false);
-        if (response.RenewResultCase == RenewLeafResponse.RenewResultOneofCase.None)
+        CheckRenewalResult(request, response, node.Id);
+    }
+
+    /// <summary>
+    /// Refuses a <c>renew_leaf</c> answer that is not the renewal asked for, or that carries no
+    /// renewed leaf, as the reference SDK does for every variant.
+    /// </summary>
+    internal static void CheckRenewalResult(RenewLeafRequest request, RenewLeafResponse response, string leafId)
+    {
+        var expected = request.SigningJobsCase switch
         {
-            throw new SparkUntrustedResponseException(Operation, $"renew_leaf returned no result for leaf {node.Id}.");
+            RenewLeafRequest.SigningJobsOneofCase.RenewNodeTimelockSigningJob => RenewLeafResponse.RenewResultOneofCase.RenewNodeTimelockResult,
+            RenewLeafRequest.SigningJobsOneofCase.RenewRefundTimelockSigningJob => RenewLeafResponse.RenewResultOneofCase.RenewRefundTimelockResult,
+            RenewLeafRequest.SigningJobsOneofCase.RenewNodeZeroTimelockSigningJob => RenewLeafResponse.RenewResultOneofCase.RenewNodeZeroTimelockResult,
+            RenewLeafRequest.SigningJobsOneofCase.DecrementRefundTimelockSigningJob => RenewLeafResponse.RenewResultOneofCase.DecrementRefundTimelockResult,
+            _ => throw new ArgumentException($"Renewal request for leaf {leafId} has no signing jobs.", nameof(request)),
+        };
+        var renewed = response.RenewResultCase switch
+        {
+            RenewLeafResponse.RenewResultOneofCase.RenewNodeTimelockResult => response.RenewNodeTimelockResult.Node,
+            RenewLeafResponse.RenewResultOneofCase.RenewRefundTimelockResult => response.RenewRefundTimelockResult.Node,
+            RenewLeafResponse.RenewResultOneofCase.RenewNodeZeroTimelockResult => response.RenewNodeZeroTimelockResult.Node,
+            RenewLeafResponse.RenewResultOneofCase.DecrementRefundTimelockResult => response.DecrementRefundTimelockResult.Node,
+            _ => null,
+        };
+        if (response.RenewResultCase != expected || renewed is null)
+        {
+            throw new SparkUntrustedResponseException(
+                Operation, $"renew_leaf answered {response.RenewResultCase} for leaf {leafId}, which asked for {expected}.");
         }
     }
 

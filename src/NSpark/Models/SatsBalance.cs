@@ -10,7 +10,8 @@ namespace NSpark.Models;
 /// will not move them otherwise), as the reference SDK does.
 /// </param>
 /// <param name="Owned">
-/// All satoshis the wallet owns: <see cref="Available"/> + <see cref="Frozen"/> + locked. Locked
+/// All satoshis the wallet owns: <see cref="Available"/> + <see cref="Frozen"/> +
+/// <see cref="Returned"/> + locked. Locked
 /// sats are held by an in-flight operation that can still come back: an outgoing transfer,
 /// Lightning payment or cooperative exit before the operators apply the sender's key tweak (a
 /// cooperative exit until its transaction confirms), a swap the wallet started, and its
@@ -30,9 +31,18 @@ namespace NSpark.Models;
 public sealed record SatsBalance(long Available, long Owned, long Incoming, long Frozen = 0)
 {
     /// <summary>
-    /// Satoshis held by an in-flight transfer, swap or exit the wallet still owns (see
-    /// <see cref="Owned"/>): <see cref="Owned"/> minus <see cref="Available"/> minus
-    /// <see cref="Frozen"/>, never negative.
+    /// Satoshis in leaves a failed Lightning send gave back after the operators applied its key
+    /// tweak (<see cref="SparkLeaf.IsReturned"/>). The wallet owns them, but cannot send them until
+    /// they are renewed; every spend path renews them first, as
+    /// <c>RenewalService.RenewExhaustedLeavesAsync</c> does, and they then count as
+    /// <see cref="Available"/>.
     /// </summary>
-    public long Locked => Math.Max(0, Owned - Available - Frozen);
+    public long Returned { get; init; }
+
+    /// <summary>
+    /// Satoshis held by an in-flight transfer, swap or exit the wallet still owns (see
+    /// <see cref="Owned"/>): <see cref="Owned"/> minus <see cref="Available"/>, <see cref="Frozen"/>
+    /// and <see cref="Returned"/>, never negative.
+    /// </summary>
+    public long Locked => Math.Max(0, Owned - Available - Frozen - Returned);
 }

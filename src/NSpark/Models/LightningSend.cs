@@ -32,8 +32,12 @@ public sealed record LightningSend(
         || Transfer?.Status == nameof(TransferStatus.Completed);
 
     /// <summary>
-    /// The send's funds came back to the wallet: the operators returned the transfer, or it
-    /// expired unclaimed. While neither this nor <see cref="IsPaid"/> holds, the send is in
+    /// The send failed and its funds came back to the wallet: the operators returned the transfer,
+    /// or it expired unclaimed. A send given back before the operators applied its key tweak, as
+    /// one the SSP fails at once is, returns the same leaves with their refunds untouched. One
+    /// given back after the tweak returns them as <see cref="SparkLeaf.IsReturned"/>, counted in
+    /// <see cref="SatsBalance.Returned"/> until a renewal makes them spendable again, which every
+    /// spend path does first. While neither this nor <see cref="IsPaid"/> holds, the send is in
     /// flight; both at once contradict the protocol and deserve a look.
     /// </summary>
     public bool IsReturned => Transfer is null
