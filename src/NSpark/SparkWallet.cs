@@ -72,6 +72,12 @@ public sealed class SparkWallet
     /// <summary>Token transfers sent with an idempotency key (see <see cref="TokenTransferAttempts"/>).</summary>
     internal TokenTransferAttempts TokenTransferAttempts { get; } = new();
 
+    /// <summary>
+    /// The pauses before a claim's direct attestation check asks the operators again (see
+    /// <see cref="DecompositionAttestations.VerifyDirectAsync"/>); tests shorten them.
+    /// </summary>
+    internal IReadOnlyList<TimeSpan> AttestationRetryDelays { get; set; } = DecompositionAttestations.DirectRetryDelays;
+
     /// <summary>The coordinator: the first configured operator.</summary>
     internal string CoordinatorAddress => _client.Options.SigningOperators[0].Address;
 

@@ -338,9 +338,24 @@ public static class BalanceService
         return transfers;
     }
 
+    /// <summary>
+    /// The wallet's AVAILABLE and RETURNED leaves on the coordinator, the statuses the reference
+    /// SDK's leaf manager loads. With <see cref="SparkOptions.VerifyClaimDecompositionAttestations"/>
+    /// on, every operator is asked and leaves without enough clean decomposition attestations are
+    /// left out.
+    /// </summary>
     internal static Task<IReadOnlyDictionary<string, TreeNode>> QueryLeafNodesAsync(this SparkWallet wallet, CancellationToken ct)
     {
+        if (!wallet.Options.VerifyClaimDecompositionAttestations)
+        {
             return QueryLeafNodesAsync(wallet.Reader, wallet.IdentityPublicKey, ct);
+        }
+
+        var request = LeafNodesRequest(wallet.Options, wallet.IdentityPublicKey);
+        return DecompositionAttestations.AttestedLeafNodesAsync(
+            wallet,
+            (client, headers, innerCt) => QueryAllNodesAsync(headers, request, client, innerCt),
+            ct);
     }
 
     /// <summary>The AVAILABLE and RETURNED leaves of the wallet with identity <paramref name="owner"/>.</summary>

@@ -101,6 +101,7 @@ internal sealed class FakeOperatorState
     public static FakeOperatorState Accepting() => new(_ => false);
 
     private readonly Dictionary<string, Func<byte[], IMessage>> _answers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<string, byte[], IMessage>> _operatorAnswers = new(StringComparer.Ordinal);
     private readonly List<(string Method, byte[] Payload)> _answered = [];
 
     /// <summary>
@@ -113,6 +114,32 @@ internal sealed class FakeOperatorState
         lock (_gate)
         {
             _answers[method] = answer;
+        }
+    }
+
+    /// <summary>
+    /// Answer <paramref name="method"/> by the operator it was sent to, named by its address's host
+    /// and port (<see cref="Uri.Authority"/>): for answers that differ between operators.
+    /// </summary>
+    internal void AnswerByOperator(string method, Func<string, byte[], IMessage> answer)
+    {
+        lock (_gate)
+        {
+            _operatorAnswers[method] = answer;
+        }
+    }
+
+    internal Func<string, byte[], IMessage>? OperatorAnswerFor(string method, byte[] payload)
+    {
+        lock (_gate)
+        {
+            if (!_operatorAnswers.TryGetValue(method, out var answer))
+            {
+                return null;
+            }
+
+            _answered.Add((method, payload));
+            return answer;
         }
     }
 
@@ -702,6 +729,18 @@ internal sealed class FakeOperatorHandler : HttpMessageHandler
         if (_state.NextCallFailure(method) is { } failure)
         {
             return Error(failure);
+        }
+
+        if (_state.OperatorAnswerFor(method, payload) is { } byOperator)
+        {
+            try
+            {
+                return Ok(byOperator(request.RequestUri!.Authority, payload));
+            }
+            catch (RpcException ex)
+            {
+                return Error(ex.Status);
+            }
         }
 
         if (_state.AnswerFor(method, payload) is { } answer)

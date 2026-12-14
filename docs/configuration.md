@@ -31,6 +31,7 @@ public sealed class SparkOptions
 
     // Opt-in features of the reference SDK, all off by default.
     public bool RequestRefreshToken { get; set; }
+    public bool VerifyClaimDecompositionAttestations { get; set; }
 
     public static string GetSspIdentityPublicKey(SparkNetwork network);
     public static SigningOperatorConfig[] GetDefaultOperators(SparkNetwork network);
@@ -256,6 +257,33 @@ a hardware wallet or with a co-signer.
   operator can match it to the first try.
 - If the operator refuses the token, NSpark drops it and signs in with a signature.
 - `ClearCache` drops tokens along with sessions.
+
+### `VerifyClaimDecompositionAttestations`
+
+- Type: `bool`
+- Default: `false`, as in the reference SDK
+
+Counts a received leaf as the wallet's only once the signing threshold of operators attest
+that no delegate signing path survives on it. A surviving path would let a previous owner's
+delegate keep signing for the leaf after it moved to this wallet. With the option on:
+
+- **Claims.** A claim is checked against the attestations the coordinator relays with it. If
+  they fall short, the wallet asks every operator for its own, and asks again after 1 s and
+  2 s, for an operator that has not applied the claim yet. A claim whose leaves still lack
+  attestations is reported in `PendingTransferClaim.Failures` with
+  `SparkUntrustedResponseException`, even though the operators recorded it.
+- **Reads.** The wallet's leaves and balance leave such a leaf out until a later read finds it
+  attested. Every leaf read then asks every operator, and only the coordinator has to answer.
+- **Signatures.** Each attestation must carry a strict-DER, low-S signature from a configured
+  operator's identity key. It must name the leaf, its verifying key and the owner key the
+  wallet derived for it. One relayed with a claim must also name the claimed transfer.
+- **Freshness.** An attestation must be at most 10 minutes old, judged by the operators' clock.
+
+The mainnet coordinator relays no attestations with a claim (December 2026), but each operator
+attests leaves when asked, and every attestation checked on the integration wallets verified.
+So on mainnet a claim is checked by the operators' own attestations, the same ones a read
+counts by. The reference SDK fails the claim instead and counts the leaf at the next read. A
+`SparkReadonlyClient` has no keys to check attestations against and ignores this option.
 
 ## Static helpers
 

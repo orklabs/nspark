@@ -64,6 +64,21 @@ public sealed class SparkOptions
     public bool RequestRefreshToken { get; set; }
 
     /// <summary>
+    /// Treat a received leaf as the wallet's only once the signing threshold of operators attest
+    /// that no secondary (delegate-path) decomposition survives on it, the reference SDK's
+    /// <c>verifyClaimDecompositionAttestations</c>. A surviving one would be a signing path a
+    /// previous owner's delegate keeps against this wallet. When on, a claim whose leaves lack the
+    /// attestations fails (<see cref="Exceptions.SparkUntrustedResponseException"/>, reported in
+    /// <see cref="Models.PendingTransferClaim.Failures"/>) even though the operators recorded it,
+    /// and the wallet's leaves and balance leave such a leaf out until a later read finds it
+    /// attested. Every leaf read then asks every operator. Off by default, as in the reference
+    /// SDK, because operators that predate attestation send none; the reference SDK will turn it on
+    /// once the operators ship it. A <see cref="SparkReadonlyClient"/> has no keys to check
+    /// attestations against and ignores it.
+    /// </summary>
+    public bool VerifyClaimDecompositionAttestations { get; set; }
+
+    /// <summary>
     /// The SSP's identity public key (hex): the receiver of every transfer to the SSP — Lightning
     /// sends, leaf swaps, cooperative exits. <c>null</c> (the default) uses the default SSP's key
     /// for the <see cref="Network"/>, but only while <see cref="SspUrl"/> is the default SSP: a

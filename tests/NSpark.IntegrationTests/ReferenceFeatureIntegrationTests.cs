@@ -1024,6 +1024,39 @@ public class ReferenceFeatureIntegrationTests
         await sender.ClaimPendingTransfersAsync(ct);
     }
 
+    [Test, Explicit(MovesSats)]
+    [CancelAfter(600_000)]
+    public async Task With_decomposition_attestations_checked_a_received_transfer_is_claimed_once_the_operators_attest_its_leaves(CancellationToken ct)
+    {
+        using var checking = new SparkConnection(
+            Options.Create(new SparkOptions { Network = SparkNetwork.Mainnet, VerifyClaimDecompositionAttestations = true }),
+            new HttpClient());
+        var sender = await _client.CreateWalletAsync(TestSecrets.MnemonicA);
+        var receiver = await checking.CreateWalletAsync(TestSecrets.MnemonicB, ct: ct);
+        await receiver.ClaimPendingTransfersAsync(ct);
+        var before = (await receiver.GetBalanceAsync(ct)).SatsBalance.Owned;
+        const long amount = 10;
+
+        var transfer = await sender.SendAsync(receiver.GetSparkAddress(), amount, transferId: null, ct);
+        PendingTransferClaim? claim = null;
+        await WaitForAsync(
+            async () =>
+            {
+                claim = await receiver.ClaimPendingTransfersAsync(ct);
+                // Mainnet's coordinator relays no attestations with a claim; each operator attests its own.
+                Assert.That(claim.Failures, Is.Empty, "the claimed leaves are attested, with the claim or by each operator");
+                return claim.ClaimedTransfers.Any(t => t.Id == transfer.Id);
+            },
+            "the receiver to claim the transfer",
+            ct);
+        var after = (await receiver.GetBalanceAsync(ct)).SatsBalance.Owned;
+        TestContext.Out.WriteLine($"claimed {transfer.Id} with its attestations checked; owned {before} -> {after}");
+        Assert.That(after, Is.GreaterThanOrEqualTo(before + amount), "the claimed leaves are attested, so the balance counts them");
+
+        await receiver.SendAsync(sender.GetSparkAddress(), amount, transferId: null, ct);
+        await sender.ClaimPendingTransfersAsync(ct);
+    }
+
     [Test]
     [CancelAfter(120_000)]
     public async Task A_withdrawal_to_a_silent_payment_address_is_quoted_and_one_for_another_network_is_not(CancellationToken ct)
@@ -1070,6 +1103,68 @@ public class ReferenceFeatureIntegrationTests
         TestContext.Out.WriteLine($"{signed} identity signature(s) to sign in; after the session was dropped, {SignatureCounter.Count(counting) - signed} more, and a new session: {second != first}");
         Assert.That(second, Is.Not.EqualTo(first));
         Assert.That(SignatureCounter.Count(counting), Is.EqualTo(signed), "the session was renewed with the refresh token, not a signed challenge");
+    }
+
+    [Test]
+    [CancelAfter(180_000)]
+    public async Task The_operators_decomposition_attestations_on_a_wallets_leaves_verify_or_are_absent(CancellationToken ct)
+    {
+        using var client = new SparkConnection(
+            Options.Create(new SparkOptions { Network = SparkNetwork.Mainnet, VerifyClaimDecompositionAttestations = true }),
+            new HttpClient());
+        var wallet = await client.CreateWalletAsync(TestSecrets.MnemonicA, ct: ct);
+        var operators = client.Options.SigningOperators;
+        var request = new NSpark.Proto.QueryNodesRequest
+        {
+            OwnerIdentityPubkey = Google.Protobuf.ByteString.CopyFrom(wallet.IdentityPublicKey),
+            Network = NSpark.Proto.Network.Mainnet,
+        };
+        request.Statuses.Add(BalanceService.LeafStatuses);
+        var answers = await Task.WhenAll(operators.Select(op => BalanceService.QueryAllNodesAsync(
+            async innerCt => await wallet.GetAuthMetadataAsync(op.Address, innerCt),
+            request,
+            wallet.GetSparkClient(op.Address),
+            ct)));
+        if (answers[0].Count == 0)
+        {
+            Assert.Inconclusive("Wallet A holds no leaf.");
+            return;
+        }
+
+        var threshold = (int)client.Options.EffectiveSigningThreshold;
+        var attestedLeaves = new List<string>();
+        var sent = 0;
+        foreach (var (id, node) in answers[0])
+        {
+            var attestations = new List<NSpark.Proto.OperatorDecompositionAttestation>();
+            for (var i = 0; i < operators.Length; i++)
+            {
+                if (answers[i].TryGetValue(id, out var answered) && answered.DecompositionAttestation is { } attestation)
+                {
+                    attestations.Add(new NSpark.Proto.OperatorDecompositionAttestation { OperatorIdentifier = operators[i].Identifier, Attestation = attestation });
+                }
+            }
+
+            sent += attestations.Count;
+            var zero = attestations.Count(a => a.Attestation.ActiveSecondaryCount == 0);
+            var owner = await wallet.Signer.GetLeafPublicKeyAsync(id, ct);
+            var clean = DecompositionAttestations.CountClean(
+                id, node.VerifyingPublicKey.ToByteArray(), owner, DecompositionAttestations.DirectContext, attestations, operators, client.TimeSync.ServerNow);
+            Assert.That(clean, Is.EqualTo(zero), $"Every zero-count attestation the operators sent for leaf {id} verifies.");
+            if (clean >= threshold)
+            {
+                attestedLeaves.Add(id);
+            }
+        }
+
+        var kept = (await wallet.GetLeavesAsync(ct)).Select(l => l.Id).ToList();
+        TestContext.Out.WriteLine(
+            $"{answers[0].Count} leaves; the {operators.Length} operators sent {sent} attestations; {attestedLeaves.Count} leaves have {threshold} clean ones; with the option on the wallet keeps {kept.Count}.");
+        Assert.That(kept, Is.EquivalentTo(attestedLeaves));
+
+        // A claim whose response relays too few attestations (mainnet's relays none) is checked so,
+        // by each operator's own: the leaves the balance keeps pass.
+        await DecompositionAttestations.VerifyDirectAsync(wallet, attestedLeaves.Select(id => answers[0][id]).ToList(), ct);
     }
 
     /// <summary>Counts identity-key signatures, delegating everything to the signer it wraps.</summary>

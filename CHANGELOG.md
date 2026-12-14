@@ -169,6 +169,15 @@ operator stand-in and, where no funds move, against mainnet:
   Static deposit refunds refuse these addresses.
 - **Refresh tokens.** `SparkOptions.RequestRefreshToken`: a session that expires is renewed
   without an identity-key signature.
+- **Decomposition attestations.** `SparkOptions.VerifyClaimDecompositionAttestations`: a
+  received leaf counts as the wallet's only once the signing threshold of operators attest
+  that no delegate signing path survives on it. Mainnet operators attest leaves when asked
+  directly, and every attestation checked verifies.
+
+  The mainnet coordinator relays none with a claim. So a claim whose relayed attestations fall
+  short asks every operator for its own, again after 1 s and 2 s for an operator that has not
+  applied the claim yet. The reference SDK fails such a claim, and counts the leaf at the
+  wallet's next read, which uses the same attestations.
 - **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
   `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
   implementations throw `NotSupportedException`. A custom signer still compiles and works,

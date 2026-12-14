@@ -2148,3 +2148,5 @@ static NSpark.Services.LightningService.CreateLightningHodlInvoiceAsync(this NSp
 static NSpark.Services.MultiUtxoDepositService.ClaimMultiUtxoDepositAsync(this NSpark.SparkWallet! wallet, System.Collections.Generic.IReadOnlyList<string!>! depositTxIds, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<NSpark.Models.SparkLeaf!>!
 NSpark.SparkOptions.RequestRefreshToken.get -> bool
 NSpark.SparkOptions.RequestRefreshToken.set -> void
+NSpark.SparkOptions.VerifyClaimDecompositionAttestations.get -> bool
+NSpark.SparkOptions.VerifyClaimDecompositionAttestations.set -> void

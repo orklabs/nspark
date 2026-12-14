@@ -75,6 +75,7 @@ Lightspark's key by mistake — those operations throw before any leaf moves.
 | Coordinator injecting an operator | The operator list it reports must match the configuration; secret shares are only encrypted to configured identity keys. |
 | Coordinator altering a token transaction | The final transaction must be the partial one signed (protohash-compared, with the server-set fields only). |
 | Sender planting a transfer the wallet refuses | The sender's signature on every leaf is verified before a claim; a transfer that fails is recorded and skipped, and never blocks the others. |
+| Previous owner's delegate keeping a signing path on a received leaf | Opt-in: `VerifyClaimDecompositionAttestations` requires the signing threshold of operators to attest each received leaf clean (strict-DER, low-S signatures by the configured operator keys, bound to the leaf, its key and the wallet's key for it, and to the transfer when relayed with a claim) before the wallet counts it. When the claim relays too few, as on mainnet, each operator is asked for its own, which is what a balance read counts by. |
 | Coordinator returning another deposit tree | A deposit claim's root must hold the deposit's value under the address's verifying key. |
 | SSP paying a silent-payment withdrawal elsewhere | The SSP's BIP-374 DLEQ proof and the BIP-352 output key are verified before anything is signed. |
 | Forged webhook deliveries | `SparkWebhookSignature.IsValid` checks the HMAC-SHA256 signature in constant time; confirm with a lookup before crediting. |

@@ -162,6 +162,14 @@ public static class ClaimService
             {
                 throw;
             }
+
+            // The claim response, and the attestations it relays, never reached this wallet: ask
+            // the operators for their own.
+            var claimed = TransferLeafVerifier.Scoped(current!, wallet.IdentityPublicKey).Leaves
+                .Where(l => l.Leaf is not null)
+                .Select(l => l.Leaf)
+                .ToList();
+            await DecompositionAttestations.VerifyDirectAsync(wallet, claimed, ct).ConfigureAwait(false);
         }
     }
 
@@ -283,7 +291,7 @@ public static class ClaimService
             claimPackage.KeyTweakPackage.Add(soId, cipher);
         }
 
-        await coordinatorClient.claim_transferAsync(
+        var response = await coordinatorClient.claim_transferAsync(
             new ClaimTransferRequest
             {
                 TransferId = transfer.Id,
@@ -292,6 +300,20 @@ public static class ClaimService
             },
             headers,
             cancellationToken: ct).ConfigureAwait(false);
+
+        // The claim has committed; this decides whether its leaves count as final. Every leaf
+        // claimed is checked, under the owner keys the operators just recorded: by the
+        // attestations relayed with the claim, else by each operator's own.
+        if (options.VerifyClaimDecompositionAttestations)
+        {
+            await DecompositionAttestations.EnforceClaimedAsync(
+                wallet,
+                transfer.Id,
+                transferLeaves.Select(l => l.Leaf).ToList(),
+                encryptedClaim.NewPublicKeyByLeafId,
+                response.DecompositionAttestations,
+                ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
