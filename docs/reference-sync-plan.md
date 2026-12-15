@@ -306,8 +306,9 @@ run them yet. The findings that shaped the code are listed below.
   re-vendored exactly without the `.proto` files.
 - Two things are not public anywhere after `0b3a32a`:
   - the operators' Go code;
-  - the spark-frost Rust code: adaptor-signature v2, the fee-aware direct refund, and the
-    guarded HTLC script. The `@buildonspark/spark-frost-bare-addon` package ships only a C shim.
+  - the spark-frost Rust code after `467d3893`: the fee-aware direct refund and the
+    guarded HTLC script. Adaptor signing v2 is available in `lightsparkdev/frost@0248c4be` and
+    applied in-tree via `scripts/patches/spark-frost-adaptor-v2.patch`. The `@buildonspark/spark-frost-bare-addon` package ships only a C shim.
 
 When protocol changes landed, from per-version probes of the npm sources:
 
@@ -515,7 +516,7 @@ These are ordered by impact. The money-safety items come first.
 
 | Item | Ref | Notes | Size |
 |---|---|---|---|
-| Adaptor signing v2 for swaps | 0.15.0 | v1 is still accepted, since the field defaults to false. **Blocked:** it needs a spark-frost build with `adaptor_v2`, and that Rust source is not public. Do not reimplement it: it must match the operators bit for bit. Ask Lightspark, or wait for a public sync. If operators drop v1, swaps break. | L, once unblocked |
+| Adaptor signing v2 for swaps | 0.15.0 | **Done.** Rebuilt `spark_frost` from pinned `buildonspark/spark@467d3893` with `scripts/patches/spark-frost-adaptor-v2.patch` (`lightsparkdev/frost@0248c4be`), regenerated UniFFI C# bindings, set `AdaptorV2 = true` on `InitiateSwapPrimaryTransferRequest`, and verified live mainnet swaps. | Done |
 | CPFP refund ladder on claims; direct-node ladder on renewals | 0.13.0 | Optional for operators. Without it, the watchtower has only the flat 5 sat/vB direct chain. Needs `ISparkSigner.SignTaprootKeySpendAsync` (BIP-86 tweak plus BIP-340, in NBitcoin), C# ports of `ladder.ts`, `refund-ladder.ts` and `direct-node-ladder.ts`, and the re-vendor. No native build. | L |
 | Detecting and recovering watchtower-exited leaves | 0.10.0, 0.13.0 | A leaf whose ancestor confirmed on L1 disappears from balance, leaves and snapshots, with no recovery path. The RPC and statuses are already vendored. | M–L |
 | Lightning send when the SSP doesn't answer | 0.17.0 | nspark already never reports a paid invoice as failed: it throws Incomplete with the transfer id. Missing: automatic re-asking (500 ms rising to 10 s, stopping after 30 s), refusal classification from `extraInfo.errorName`, a single-delivery mutation, an invoice echo check, and `ResumeLightningSendAsync`. | M |
@@ -660,5 +661,5 @@ operators, which answer "delegation is not enabled".
 - What status code does `start_transaction` return now? It only matters for the V2 removal
   message.
 - Are multi-receiver transfers and delegated transfers live on mainnet?
-- When will operators refuse adaptor v1 and the legacy HTLC script? Ask Lightspark, together
-  with the request for the spark-frost source.
+- When will operators refuse the legacy HTLC script? Ask Lightspark, together
+  with the request for the newer spark-frost source.

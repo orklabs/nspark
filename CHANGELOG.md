@@ -62,23 +62,26 @@ migrate.
   and its amount matches the requested millisatoshis.
 - **Queried deposit addresses are verified before claims and static-deposit reads.**
   `ClaimDepositAsync`, `AdvancedDepositAsync`, and `ClaimMultiUtxoDepositAsync` now verify the
-  matched deposit address's proof of possession and P2TR verifying-key binding (falling back to
-  the wallet's index-0 static deposit key when operators omit `user_signing_public_key`) without
-  letting an unrelated bad unused address block a valid claim. `QueryStaticDepositAddressesAsync`
-  likewise verifies each returned static address, and `RefundStaticDepositAsync` verifies the
-  coordinator's returned `VerifyingPublicKey` matches the on-chain deposit output script and
-  rejects refunds below the 330-sat dust limit.
+  matched deposit address's proof of possession and P2TR verifying-key binding without letting
+  an unrelated bad unused address block a valid claim. `QueryStaticDepositAddressesAsync`
+  unconditionally verifies each returned static address (failing closed on missing verifying keys
+  or incomplete proofs, and falling back to the wallet's index-0 static deposit key when
+  operators omit `user_signing_public_key`), while static deposit outpoint resolution verifies
+  only the matched address so one unrelated archived static address cannot block claims, quotes,
+  or refunds. `RefundStaticDepositAsync` verifies the coordinator's returned `VerifyingPublicKey`
+  matches the on-chain deposit output script and rejects refunds below the 330-sat dust limit.
 - **Cooperative exit connector input validation.** `CoopExitValidator` now verifies that each
   connector transaction's input `vout` is within the exit transaction's output bounds and does
   not spend the user's payout output.
 - **FROST adaptor signing v2 for leaf swaps.** All six `spark_frost` native libraries (macOS
-  arm64/x64, Linux x64/arm64, Windows x64/arm64) are rebuilt reproducibly from
-  `buildonspark/spark` (`467d3893`) with the adaptor-v2 patch and remapped build paths (no host
-  paths embedded), verified against `SHA256SUMS.txt` in CI and release workflows. `SwapService`
-  now sets `adaptor_v2 = true` on `RequestLeavesSwap` and signs swap leaves with `adaptorV2: true`.
+  arm64/x64, Linux x64/arm64, Windows x64/arm64) are built from `buildonspark/spark`
+  (`467d3893`) with `scripts/patches/spark-frost-adaptor-v2.patch`
+  (`lightsparkdev/frost@0248c4be`) and remapped build paths, verified against `SHA256SUMS.txt`
+  in CI and release workflows. `SwapService` now sets `AdaptorV2 = true` on the operators'
+  `InitiateSwapPrimaryTransferRequest` and signs/aggregates swap leaves with `adaptorV2: true`.
 - **Mainnet HTTPS enforcement, private scalar validation, and secret redaction.**
-  - `SparkOptions` refuses plaintext `http://` URLs for `SspUrl` and `ExplorerBaseUrl` on
-    mainnet.
+  - `SparkOptions` refuses plaintext `http://` URLs on mainnet and rejects embedded URL
+    credentials (`userinfo`) on `SspUrl` and `ExplorerBaseUrl`.
   - `SparkSigner` validates private scalar lengths and secp256k1 order bounds, fails closed with
     `SparkUntrustedResponseException` when claim ECIES decryption returns corrupt keys, zeroes
     transient key/nonce buffers, and avoids zeroing buffers returned by custom `ISparkSigner`
@@ -319,18 +322,22 @@ operator stand-in and, where no funds move, against mainnet:
   `SparkUntrustedResponseException` (`token.outputs`).
 - **Concurrent wallet spends, swaps, renewals, and consolidations are serialized.**
   `SparkWallet` now coordinates leaf-spending operations (transfers, Spark invoices, Lightning
-  sends, cooperative exits, HTLCs, swaps, leaf renewals, and per-round consolidation) under a
-  single spend lock (always acquired before the claim lock, with consolidation reading leaves
-  inside the lock) to prevent leaf double-selection across concurrent calls.
+  sends, cooperative exits, HTLCs, swaps, leaf renewals including post-claim renewals, and
+  per-round consolidation) under a single spend lock (always acquired before the claim lock, with
+  consolidation reading leaves inside the lock) to prevent leaf double-selection across
+  concurrent calls.
 - **Token selection, output lock release, and concurrent idempotency coalescing.**
   - Fixed `SmallFirst` token output selection when merging more than 1,000 outputs so the
     smallest selected outputs are properly replaced by larger ones, added checked `UInt128`
     accumulation, deterministic tie-breakers, and a 1,000-page ceiling on output fetches.
-  - Token outputs locked during a send are now released if the call fails or is cancelled before
-    `broadcast_transaction` is dispatched, instead of staying held for 30 s.
-  - Concurrent token transfers sharing an idempotency key now coalesce onto an isolated build
-    task so cancelling one caller does not cancel sibling callers, while mismatched parameters
-    for the same key are rejected both in-flight and after completion.
+  - Token outputs locked during a send are now released (checked against the acquisition owner
+    token so an expired send can never unlock outputs later re-acquired by another send) if the
+    call fails or is cancelled before `broadcast_transaction` is dispatched, instead of staying
+    held for 30 s.
+  - Concurrent token transfers sharing an idempotency key now coalesce onto a thread-pool build
+    task (without capturing any caller `SynchronizationContext`) so cancelling one caller does
+    not cancel sibling callers and synchronous UI waiters do not deadlock, while mismatched
+    parameters for the same key are rejected both in-flight and after completion.
 - **Transport, retry, auth, and pagination hardening.**
   - Excluded `start_transfer_v3` from automatic gRPC retries alongside `start_transfer_v2`,
     disposed gRPC channels gracefully in `SparkConnection.DisposeAsync`, and rejected empty

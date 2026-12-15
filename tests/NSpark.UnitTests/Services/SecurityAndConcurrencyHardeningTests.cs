@@ -386,13 +386,16 @@ public sealed class SecurityAndConcurrencyHardeningTests
         var outB = MakeTokenOutput(0x22, 10);
         var locks = new TokenOutputLocks(TimeSpan.FromSeconds(30));
 
-        var pickedA = locks.Acquire([outA, outB], list => [list[0]]);
-        var pickedB = locks.Acquire([outA, outB], list => [list[0]]);
+        var pickedA = locks.Acquire([outA, outB], list => [list[0]], out var ownerA);
+        var pickedB = locks.Acquire([outA, outB], list => [list[0]], out var ownerB);
         pickedA.Should().HaveCount(1);
         pickedB.Should().HaveCount(1);
 
-        // Releasing A unlocks only A; B stays locked.
-        locks.Release(pickedA);
+        // Releasing A with B's owner token does nothing; releasing A with A's token unlocks only A.
+        locks.Release(pickedA, ownerB);
+        locks.Acquire([outA, outB], list => list.ToList()).Should().BeEmpty();
+
+        locks.Release(pickedA, ownerA);
         var reacquired = locks.Acquire([outA, outB], list => list.ToList());
         reacquired.Should().ContainSingle()
             .Which.PreviousTransactionHash.Should().Equal(outA.PreviousTransactionHash);
@@ -400,12 +403,12 @@ public sealed class SecurityAndConcurrencyHardeningTests
         // Pre-RPC cancellation inside SendTokenTransactionAsync releases locks immediately.
         using var conn = FakeOperator.Connect(FakeOperatorState.Accepting());
         var wallet = await conn.CreateWalletAsync(Mnemonic, account: 0, ct: ct);
-        var locked = wallet.TokenOutputLocks.Acquire([outA], list => list.ToList());
+        var locked = wallet.TokenOutputLocks.Acquire([outA], list => list.ToList(), out var sendOwner);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
         await FluentActions.Awaiting(() => TokenService.SendTokenTransactionAsync(
-                wallet, new PartialTokenTransaction(), locked, idempotencyKey: null, cancelled.Token))
+                wallet, new PartialTokenTransaction(), locked, idempotencyKey: null, sendOwner, cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
 
         wallet.TokenOutputLocks.Acquire([outA], list => list.ToList()).Should().ContainSingle();
@@ -918,6 +921,161 @@ public sealed class SecurityAndConcurrencyHardeningTests
         });
 
         tokenQueries.Should().Be(0);
+    }
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task QueryStaticDepositAddresses_fails_closed_when_key_missing_and_StaticDepositVout_isolates_unrelated_bad_address(CancellationToken ct)
+    {
+        var goodKey = new Key().PubKey.ToBytes();
+        var goodAddr = RenewalService.LeafNodeAddress(goodKey, SparkNetwork.Regtest);
+        var badAddr = RenewalService.LeafNodeAddress(new Key().PubKey.ToBytes(), SparkNetwork.Regtest);
+        var goodScript = CoopExitValidator.ScriptPubKeyFor(goodAddr, SparkNetwork.Regtest);
+
+        var tx = Transaction.Create(NBitcoin.Network.RegTest);
+        tx.Version = 2;
+        tx.Inputs.Add(new TxIn(new NBitcoin.OutPoint(new uint256(Enumerable.Repeat((byte)0x77, 32).ToArray()), 0)));
+        tx.Outputs.Add(new TxOut(Money.Satoshis(5_000), goodScript));
+        var rawTx = RawTransaction.Parse(tx.ToBytes(), "static deposit tx");
+
+        var state = FakeOperatorState.Accepting();
+        state.Answer("query_static_deposit_addresses", _ => new QueryStaticDepositAddressesResponse
+        {
+            DepositAddresses =
+            {
+                // Unrelated archived address missing both verifying key and PoP.
+                new DepositAddressQueryResult { DepositAddress = badAddr },
+                // Active address with valid verifying key matching the deposit output.
+                new DepositAddressQueryResult { DepositAddress = goodAddr, VerifyingPublicKey = ByteString.CopyFrom(goodKey) },
+            },
+        });
+
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            // QueryStaticDepositAddressesAsync MUST NOT skip verification when VerifyingPublicKey is empty.
+            await FluentActions.Awaiting(() => wallet.QueryStaticDepositAddressesAsync(ct))
+                .Should().ThrowAsync<SparkUntrustedResponseException>();
+
+            // StaticDepositVoutAsync verifies only the matched address, so one bad archived entry does not block claims/quotes/refunds.
+            var vout = await wallet.StaticDepositVoutAsync(tx.GetHash().ToString(), outputIndex: null, rawTx, ct);
+            vout.Should().Be(0u);
+        });
+    }
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task TokenOutputLocks_Release_does_not_unlock_reacquired_output_after_expiry(CancellationToken ct)
+    {
+        var outA = MakeTokenOutput(0xAA, 100);
+        var locks = new TokenOutputLocks(TimeSpan.FromMilliseconds(40));
+
+        var first = locks.Acquire([outA], list => list.ToList(), out var ownerA);
+        first.Should().ContainSingle();
+
+        await Task.Delay(80, ct);
+
+        var second = locks.Acquire([outA], list => list.ToList(), out var ownerB);
+        second.Should().ContainSingle();
+        ownerB.Should().NotBe(ownerA);
+
+        // Stale owner A calling Release MUST NOT unlock owner B's active lock.
+        locks.Release(first, ownerA);
+        locks.Acquire([outA], list => list.ToList()).Should().BeEmpty();
+
+        // Owner B calling Release frees it immediately.
+        locks.Release(second, ownerB);
+        locks.Acquire([outA], list => list.ToList()).Should().ContainSingle();
+    }
+
+    [Test]
+    [CancelAfter(10_000)]
+    public void TokenTransferAttempts_ResolveAsync_does_not_deadlock_on_blocking_SynchronizationContext()
+    {
+        var attempts = new TokenTransferAttempts();
+        var req = new TokenTransferAttempts.Request(new byte[32], 42, new byte[33]);
+        var syncCtx = new ThrowingSyncContext();
+        var prev = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(syncCtx);
+        try
+        {
+            // Synchronous .GetAwaiter().GetResult() under a non-pumping UI-like SynchronizationContext
+            // would deadlock or post back to the blocked thread if ResolveAsync captured context.
+            var attempt = attempts.ResolveAsync(
+                "sync-ctx-key",
+                req,
+                async () =>
+                {
+                    await Task.Delay(15).ConfigureAwait(false);
+                    return new TokenTransferAttempts.Attempt(req, new PartialTokenTransaction(), []);
+                },
+                CancellationToken.None).GetAwaiter().GetResult();
+
+            attempt.Request.Should().Be(req);
+            syncCtx.PostCount.Should().Be(0);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(prev);
+        }
+    }
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task ClaimService_RenewClaimedLeavesAsync_serializes_under_SpendLock(CancellationToken ct)
+    {
+        var nodeQueries = 0;
+        var state = FakeOperatorState.Accepting();
+        state.Answer("query_nodes", _ =>
+        {
+            Interlocked.Increment(ref nodeQueries);
+            return new QueryNodesResponse();
+        });
+
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            await wallet.SpendLock.WaitAsync(ct);
+            Task renewTask;
+            try
+            {
+                renewTask = wallet.RenewClaimedLeavesAsync(["leaf-1"], ct);
+                await Task.Delay(100, ct);
+                Volatile.Read(ref nodeQueries).Should().Be(0, "post-claim renewal must wait for SpendLock before reading/renewing leaves");
+            }
+            finally
+            {
+                wallet.SpendLock.Release();
+            }
+
+            await renewTask;
+            Volatile.Read(ref nodeQueries).Should().Be(1);
+        });
+    }
+
+    [Test]
+    public void SparkOptions_rejects_embedded_credentials_in_SspUrl_and_ExplorerBaseUrl()
+    {
+        var badSsp = new SparkOptions { Network = SparkNetwork.Mainnet, SspUrl = "https://user:pass@api.lightspark.com/graphql/spark/rc" };
+        FluentActions.Invoking(() => badSsp.ValidatedSspUrl())
+            .Should().Throw<SparkConfigurationException>().WithMessage("*credentials*");
+
+        var badExplorer = new SparkOptions { Network = SparkNetwork.Mainnet, ExplorerBaseUrl = "https://user:pass@mempool.space/api" };
+        FluentActions.Invoking(() => badExplorer.ValidatedExplorerBaseUrl())
+            .Should().Throw<SparkConfigurationException>().WithMessage("*credentials*");
+
+        var badRegtest = new SparkOptions { Network = SparkNetwork.Regtest, ExplorerBaseUrl = "http://user:pass@localhost:3000" };
+        FluentActions.Invoking(() => badRegtest.ValidatedExplorerBaseUrl())
+            .Should().Throw<SparkConfigurationException>().WithMessage("*credentials*");
+    }
+
+    private sealed class ThrowingSyncContext : SynchronizationContext
+    {
+        private int _postCount;
+        public int PostCount => Volatile.Read(ref _postCount);
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            Interlocked.Increment(ref _postCount);
+            throw new InvalidOperationException("Must not post continuations back to the caller SynchronizationContext.");
+        }
     }
 
     // ────────────────────────── Helpers ──────────────────────────
