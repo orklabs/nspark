@@ -104,7 +104,10 @@ internal sealed class TokenTransferAttempts
             else
             {
                 ct.ThrowIfCancellationRequested();
-                sharedTask = RunBuildAndRememberAsync(key, build);
+                // Run on the thread pool so no caller SynchronizationContext is captured (preventing
+                // deadlocks in UI apps that wait synchronously) and cleanup under _gate cannot run
+                // before _inFlight[key] is stored below.
+                sharedTask = Task.Run(() => RunBuildAndRememberAsync(key, build));
                 _inFlight[key] = new PendingAttempt(request, sharedTask);
             }
         }
@@ -114,8 +117,6 @@ internal sealed class TokenTransferAttempts
 
     private async Task<Attempt> RunBuildAndRememberAsync(string key, Func<Task<Attempt>> build)
     {
-        // Yield so _inFlight[key] is always published under _gate before the cleanup finally runs.
-        await Task.Yield();
         try
         {
             var attempt = await build().ConfigureAwait(false);
