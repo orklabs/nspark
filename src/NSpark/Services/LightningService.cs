@@ -506,9 +506,21 @@ public static class LightningService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
+        ArgumentException.ThrowIfNullOrWhiteSpace(encodedInvoice);
+        var trimmed = encodedInvoice.Trim();
+        var decoded = Bolt11Invoice.Decode(trimmed);
+        if (!decoded.BelongsTo(wallet.Options.Network))
+        {
+            throw new InvalidBolt11Exception(
+                "lightning.fee", $"The invoice is for {decoded.Network}; the wallet is on {wallet.Options.Network}.")
+            {
+                PaymentRequest = encodedInvoice,
+            };
+        }
+
         var variables = new Dictionary<string, object?>
         {
-            ["encoded_invoice"] = encodedInvoice,
+            ["encoded_invoice"] = trimmed.ToLowerInvariant(),
             ["amount_sats"] = amountSats,
         };
 
