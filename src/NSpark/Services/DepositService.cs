@@ -787,10 +787,11 @@ public static class DepositService
             await wallet.StaticDepositVoutAsync(depositTransactionId, outputIndex, depositTx, ct).ConfigureAwait(false));
         var depositOutput = depositTx.OutputAt(outpoint.Vout);
         var creditAmountSats = TransferMapping.ReportedSats(depositOutput.Value) - (long)fee;
-        if (creditAmountSats <= 0)
+        if (creditAmountSats < (long)SparkConstants.DustLimitSats)
         {
             throw new SparkConfigurationException(
-                "deposit.static.refund", $"The deposit output ({depositOutput.Value} sats) is too small to cover the fee ({fee} sats).");
+                "deposit.static.refund",
+                $"The deposit output ({depositOutput.Value} sats) minus fee ({fee} sats) leaves {creditAmountSats} sats, below the {SparkConstants.DustLimitSats}-sat dust limit.");
         }
 
         // The spend transaction: 1 input (the deposit), 1 output (the destination).
@@ -824,7 +825,32 @@ public static class DepositService
 
         // Phase-2 FROST sign via the signer with the real verifying key from the SO, then
         // aggregate locally (aggregation is a pure-public-key op).
-        var verifyingKey = refundResponse.DepositAddress.VerifyingPublicKey.ToByteArray();
+        var verifyingKey = refundResponse.DepositAddress?.VerifyingPublicKey.ToByteArray() ?? [];
+        byte[]? expectedScript;
+        try
+        {
+            var expectedAddress = RenewalService.LeafNodeAddress(verifyingKey, options.Network);
+            expectedScript = CoopExitValidator.ScriptPubKeyFor(expectedAddress, options.Network).ToBytes();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            expectedScript = null;
+        }
+
+        if (expectedScript is null || !expectedScript.AsSpan().SequenceEqual(depositOutput.ScriptPubKey))
+        {
+            throw new SparkUntrustedResponseException(
+                "deposit.static.refund",
+                "The coordinator's static deposit verifying key does not match the deposit output script.");
+        }
+
+        if (refundResponse.RefundTxSigningResult is null)
+        {
+            throw new SparkUntrustedResponseException(
+                "deposit.static.refund",
+                "The coordinator returned no signing result for the static deposit refund.");
+        }
+
         var soCommitments = new Dictionary<string, Signer.SigningCommitment>();
         foreach (var (soId, commitment) in refundResponse.RefundTxSigningResult.SigningNonceCommitments)
         {
