@@ -189,14 +189,19 @@ internal static class DepositHelpers
 
     /// <summary>The first output of <paramref name="tx"/> paying one of <paramref name="addresses"/>.</summary>
     /// <exception cref="SparkConfigurationException">No output pays one of them.</exception>
-    internal static uint StaticDepositVout(RawTransaction tx, IEnumerable<string> addresses, SparkNetwork network)
+    internal static uint StaticDepositVout(RawTransaction tx, IEnumerable<string> addresses, SparkNetwork network) =>
+        MatchStaticDepositOutput(tx, addresses, network).Vout;
+
+    /// <summary>The first output of <paramref name="tx"/> paying one of <paramref name="addresses"/>, along with the matched address.</summary>
+    /// <exception cref="SparkConfigurationException">No output pays one of them.</exception>
+    internal static (uint Vout, string Address) MatchStaticDepositOutput(RawTransaction tx, IEnumerable<string> addresses, SparkNetwork network)
     {
-        var scripts = new HashSet<string>(StringComparer.Ordinal);
+        var scripts = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var address in addresses)
         {
             try
             {
-                scripts.Add(Convert.ToHexString(CoopExitValidator.ScriptPubKeyFor(address, network).ToBytes()));
+                scripts.TryAdd(Convert.ToHexString(CoopExitValidator.ScriptPubKeyFor(address, network).ToBytes()), address);
             }
             catch (SparkConfigurationException)
             {
@@ -206,9 +211,9 @@ internal static class DepositHelpers
 
         for (var i = 0; i < tx.Outputs.Count; i++)
         {
-            if (scripts.Contains(Convert.ToHexString(tx.Outputs[i].ScriptPubKey)))
+            if (scripts.TryGetValue(Convert.ToHexString(tx.Outputs[i].ScriptPubKey), out var matched))
             {
-                return (uint)i;
+                return ((uint)i, matched);
             }
         }
 

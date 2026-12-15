@@ -160,8 +160,14 @@ internal static class DepositAddressVerifier
         }
 
         var proof = deposit.ProofOfPossession;
-        if (proof is not null && !proof.ProofOfPossessionSignature.IsEmpty && proof.AddressSignatures.Count > 0)
+        if (proof is not null)
         {
+            if (proof.ProofOfPossessionSignature.IsEmpty || proof.AddressSignatures.Count == 0)
+            {
+                throw new SparkUntrustedResponseException(
+                    Operation, $"Queried deposit address {deposit.DepositAddress} has an incomplete proof of possession.");
+            }
+
             byte[] userKey;
             if (isStatic && deposit.UserSigningPublicKey.IsEmpty)
             {

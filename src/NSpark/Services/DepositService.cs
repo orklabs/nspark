@@ -347,10 +347,9 @@ public static class DepositService
         OperatorReader reader, byte[] owner, CancellationToken ct) =>
         QueryStaticDepositAddressesAsync(reader, owner, getDefaultStaticUserKey: null, ct);
 
-    private static async Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
+    private static async Task<IReadOnlyList<DepositAddressQueryResult>> QueryRawStaticDepositAddressesAsync(
         OperatorReader reader,
         byte[] owner,
-        Func<Task<byte[]>>? getDefaultStaticUserKey,
         CancellationToken ct)
     {
         var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
@@ -363,10 +362,20 @@ public static class DepositService
             },
             headers,
             cancellationToken: ct).ConfigureAwait(false);
+        return response.DepositAddresses;
+    }
+
+    private static async Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
+        OperatorReader reader,
+        byte[] owner,
+        Func<Task<byte[]>>? getDefaultStaticUserKey,
+        CancellationToken ct)
+    {
+        var deposits = await QueryRawStaticDepositAddressesAsync(reader, owner, ct).ConfigureAwait(false);
 
         byte[]? fallbackStaticUserKey = null;
-        var result = new List<StaticDepositAddress>(response.DepositAddresses.Count);
-        foreach (var deposit in response.DepositAddresses)
+        var result = new List<StaticDepositAddress>(deposits.Count);
+        foreach (var deposit in deposits)
         {
             if (deposit.ProofOfPossession is not null
                 && deposit.UserSigningPublicKey.IsEmpty
@@ -376,11 +385,8 @@ public static class DepositService
                 fallbackStaticUserKey = await getDefaultStaticUserKey().ConfigureAwait(false);
             }
 
-            if (!deposit.VerifyingPublicKey.IsEmpty || deposit.ProofOfPossession is not null)
-            {
-                DepositAddressVerifier.VerifyQueriedDepositAddress(
-                    deposit, owner, fallbackStaticUserKey, isStatic: true, reader.Options);
-            }
+            DepositAddressVerifier.VerifyQueriedDepositAddress(
+                deposit, owner, fallbackStaticUserKey, isStatic: true, reader.Options);
 
             result.Add(new StaticDepositAddress(deposit.DepositAddress, deposit.VerifyingPublicKey.ToByteArray()));
         }
@@ -976,8 +982,19 @@ public static class DepositService
         }
 
         var tx = transaction ?? await wallet.FetchDepositTransactionAsync(txid, ct).ConfigureAwait(false);
-        var addresses = (await wallet.QueryStaticDepositAddressesAsync(ct).ConfigureAwait(false)).Select(a => a.Address);
-        return DepositHelpers.StaticDepositVout(tx, addresses, wallet.Options.Network);
+        var candidates = await QueryRawStaticDepositAddressesAsync(wallet.Reader, wallet.IdentityPublicKey, ct).ConfigureAwait(false);
+        var (vout, matchedAddress) = DepositHelpers.MatchStaticDepositOutput(
+            tx, candidates.Select(a => a.DepositAddress), wallet.Options.Network);
+
+        // Verify only the matched static address so one unrelated archived/malformed static address
+        // cannot block claiming, quoting, or refunding a valid deposit.
+        var matched = candidates.First(c => string.Equals(c.DepositAddress, matchedAddress, StringComparison.Ordinal));
+        byte[]? fallbackStaticUserKey = matched.ProofOfPossession is not null && matched.UserSigningPublicKey.IsEmpty
+            ? await wallet.Signer.GetStaticDepositPublicKeyAsync(0, ct).ConfigureAwait(false)
+            : null;
+        DepositAddressVerifier.VerifyQueriedDepositAddress(
+            matched, wallet.IdentityPublicKey, fallbackStaticUserKey, isStatic: true, wallet.Options);
+        return vout;
     }
 
     /// <summary>
