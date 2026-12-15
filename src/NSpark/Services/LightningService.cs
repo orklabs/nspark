@@ -927,7 +927,9 @@ public static class LightningService
         RequestLightningSendResponse sspResponse;
         try
         {
-            sspResponse = await wallet.SspClient.ExecuteAsync<RequestLightningSendResponse>(
+            // One-shot: retrying after an ambiguous drop could get a misleading refusal for a payment
+            // the SSP already accepted; any ambiguity surfaces via SparkLightningSendIncompleteException.
+            sspResponse = await wallet.SspClient.ExecuteOnceAsync<RequestLightningSendResponse>(
                 Mutations.RequestLightningSend, variables, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
