@@ -253,7 +253,7 @@ public static class WithdrawalService
         var leaves = holdingSpendLock
             ? await wallet.GetSpendableLeavesLockedAsync(ct).ConfigureAwait(false)
             : await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false);
-        var balance = (await wallet.GetBalanceAsync(ct).ConfigureAwait(false)).SatsBalance;
+        var (balance, _) = await BalanceService.GetSatsBalanceAsync(wallet, ct).ConfigureAwait(false);
         var spendable = leaves.Sum(l => l.ValueSats);
         long quotedFee = 0;
         if (spendable > 0)
