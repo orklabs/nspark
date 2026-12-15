@@ -123,6 +123,29 @@ public class EventStreamTests
     }
 
     [Test]
+    public void Deposit_notifications_drop_explicit_other_network_and_tolerate_unspecified()
+    {
+        var mainnetDeposit = new SubscribeToEventsResponse
+        {
+            Deposit = new DepositEvent { Deposit = new TreeNode { TreeId = "tree-main", Status = "AVAILABLE", Network = Network.Mainnet } },
+        };
+        var regtestDeposit = new SubscribeToEventsResponse
+        {
+            Deposit = new DepositEvent { Deposit = new TreeNode { TreeId = "tree-reg", Status = "AVAILABLE", Network = Network.Regtest } },
+        };
+        var unspecifiedDeposit = new SubscribeToEventsResponse
+        {
+            Deposit = new DepositEvent { Deposit = new TreeNode { TreeId = "tree-unspec", Status = "AVAILABLE", Network = Network.Unspecified } },
+        };
+
+        EventService.MapEvent(mainnetDeposit, s_wallet, Network.Regtest).Should().BeNull();
+        EventService.MapEvent(regtestDeposit, s_wallet, Network.Regtest)
+            .Should().BeOfType<DepositConfirmedEvent>().Which.TreeId.Should().Be("tree-reg");
+        EventService.MapEvent(unspecifiedDeposit, s_wallet, Network.Regtest)
+            .Should().BeOfType<DepositConfirmedEvent>().Which.TreeId.Should().Be("tree-unspec");
+    }
+
+    [Test]
     public async Task Counter_transfers_of_the_wallets_own_swaps_and_self_transfers_are_not_claimed_or_reported()
     {
         var (events, attempts) = await ReportAsync(

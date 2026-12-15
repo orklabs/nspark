@@ -278,12 +278,12 @@ public static class EventService
             return;
         }
 
-        var finalized = new FinalizedTokenTransaction(
-            Convert.ToHexString(transaction.TokenTransactionHash.Span).ToLowerInvariant(),
-            transaction.TokenIdentifiers.Select(id => TokenIdentifier.Encode(id.ToByteArray(), claims.Network)).ToList(),
-            transaction.SparkInvoices.ToList());
         try
         {
+            var finalized = new FinalizedTokenTransaction(
+                Convert.ToHexString(transaction.TokenTransactionHash.Span).ToLowerInvariant(),
+                transaction.TokenIdentifiers.Select(id => TokenIdentifier.Encode(id.ToByteArray(), claims.Network)).ToList(),
+                transaction.SparkInvoices.ToList());
             var balances = await claims.ReadTokenBalances(ct).ConfigureAwait(false);
             writer.TryWrite(new TokenBalanceUpdatedEvent([finalized], balances));
         }
@@ -349,7 +349,7 @@ public static class EventService
                         await ReportTokenBalancesAsync(writer, message.TokenTransaction, claims, ct).ConfigureAwait(false);
                         break;
                     default:
-                        if (MapEvent(message, identityPublicKey) is { } mapped)
+                        if (MapEvent(message, identityPublicKey, network) is { } mapped)
                         {
                             writer.TryWrite(mapped);
                             if (mapped is TransferSentEvent or DepositConfirmedEvent)
@@ -452,7 +452,10 @@ public static class EventService
     /// outgoing transfer's status change, or a deposit once its leaf is available. Incoming
     /// transfers are reported by <see cref="ReportAsync"/> once claimed.
     /// </summary>
-    internal static SparkEvent? MapEvent(SubscribeToEventsResponse response, byte[] identityPublicKey) =>
+    internal static SparkEvent? MapEvent(
+        SubscribeToEventsResponse response,
+        byte[] identityPublicKey,
+        Network network = Network.Unspecified) =>
         response.EventCase switch
         {
             SubscribeToEventsResponse.EventOneofCase.Connected => new Models.ConnectedEvent(),
@@ -461,6 +464,7 @@ public static class EventService
                 => new TransferSentEvent(TransferMapping.ToModel(transfer, identityPublicKey)),
             SubscribeToEventsResponse.EventOneofCase.Deposit
                 when response.Deposit.Deposit is { Status: "AVAILABLE" } deposit
+                && (network == Network.Unspecified || deposit.Network == Network.Unspecified || deposit.Network == network)
                 => new DepositConfirmedEvent(deposit.TreeId),
             _ => null,
         };
