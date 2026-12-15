@@ -41,10 +41,12 @@ internal sealed class TokenTransferAttempts
     /// <param name="Request">What the transfer asked for.</param>
     /// <param name="Transaction">The transaction, as first built.</param>
     /// <param name="SpentOutputs">The outputs it spends.</param>
+    /// <param name="LockOwner">Owner token from <see cref="TokenOutputLocks"/> (0 when unowned).</param>
     internal sealed record Attempt(
         Request Request,
         PartialTokenTransaction Transaction,
-        IReadOnlyList<OutputWithPreviousTransactionData> SpentOutputs);
+        IReadOnlyList<OutputWithPreviousTransactionData> SpentOutputs,
+        long LockOwner = 0);
 
     public Attempt? Get(string key)
     {

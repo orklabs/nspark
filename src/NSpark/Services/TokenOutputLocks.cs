@@ -21,8 +21,12 @@ internal sealed class TokenOutputLocks
 {
     private readonly object _gate = new();
 
-    /// <summary>When each locked output (<see cref="Key"/>) was picked (<see cref="Stopwatch"/> timestamp).</summary>
-    private readonly Dictionary<string, long> _lockedAt = new(StringComparer.Ordinal);
+    /// <summary>
+    /// When each locked output (<see cref="Key"/>) was picked (<see cref="Stopwatch"/> timestamp)
+    /// along with the unique acquisition token of the send that holds it.
+    /// </summary>
+    private readonly Dictionary<string, (long LockedAt, long OwnerToken)> _lockedAt = new(StringComparer.Ordinal);
+    private long _nextOwnerToken;
 
     public TokenOutputLocks(TimeSpan? expiry = null)
     {
@@ -39,12 +43,22 @@ internal sealed class TokenOutputLocks
     /// </summary>
     public List<OutputWithPreviousTransactionData> Acquire(
         IReadOnlyList<OutputWithPreviousTransactionData> outputs,
-        Func<IReadOnlyList<OutputWithPreviousTransactionData>, List<OutputWithPreviousTransactionData>> select)
+        Func<IReadOnlyList<OutputWithPreviousTransactionData>, List<OutputWithPreviousTransactionData>> select) =>
+        Acquire(outputs, select, out _);
+
+    /// <summary>
+    /// Picks with <paramref name="select"/> among spendable outputs, locks them under a unique
+    /// <paramref name="ownerToken"/>, and returns the selected outputs.
+    /// </summary>
+    public List<OutputWithPreviousTransactionData> Acquire(
+        IReadOnlyList<OutputWithPreviousTransactionData> outputs,
+        Func<IReadOnlyList<OutputWithPreviousTransactionData>, List<OutputWithPreviousTransactionData>> select,
+        out long ownerToken)
     {
         lock (_gate)
         {
             var now = Stopwatch.GetTimestamp();
-            foreach (var key in _lockedAt.Where(kv => Stopwatch.GetElapsedTime(kv.Value, now) >= Expiry).Select(kv => kv.Key).ToList())
+            foreach (var key in _lockedAt.Where(kv => Stopwatch.GetElapsedTime(kv.Value.LockedAt, now) >= Expiry).Select(kv => kv.Key).ToList())
             {
                 _lockedAt.Remove(key);
             }
@@ -76,9 +90,10 @@ internal sealed class TokenOutputLocks
                     ex);
             }
 
+            ownerToken = ++_nextOwnerToken;
             foreach (var output in selected)
             {
-                _lockedAt[Key(output)] = now;
+                _lockedAt[Key(output)] = (now, ownerToken);
             }
 
             return selected;
@@ -86,13 +101,14 @@ internal sealed class TokenOutputLocks
     }
 
     /// <summary>
-    /// Releases locks for <paramref name="outputs"/> when a non-idempotent send failed or was
-    /// cancelled <em>before</em> <c>broadcast_transaction</c> was dispatched. Never call this once
-    /// the broadcast RPC has been sent.
+    /// Releases locks for <paramref name="outputs"/> owned by <paramref name="ownerToken"/> when a
+    /// non-idempotent send failed or was cancelled <em>before</em> <c>broadcast_transaction</c> was
+    /// dispatched. Entries whose lock expired and was re-acquired by another send are left intact.
+    /// Never call this once the broadcast RPC has been sent.
     /// </summary>
-    public void Release(IReadOnlyList<OutputWithPreviousTransactionData> outputs)
+    public void Release(IReadOnlyList<OutputWithPreviousTransactionData> outputs, long ownerToken)
     {
-        if (outputs.Count == 0)
+        if (outputs.Count == 0 || ownerToken == 0)
         {
             return;
         }
@@ -101,7 +117,11 @@ internal sealed class TokenOutputLocks
         {
             foreach (var output in outputs)
             {
-                _lockedAt.Remove(Key(output));
+                var key = Key(output);
+                if (_lockedAt.TryGetValue(key, out var entry) && entry.OwnerToken == ownerToken)
+                {
+                    _lockedAt.Remove(key);
+                }
             }
         }
     }

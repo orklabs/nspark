@@ -229,7 +229,7 @@ public static class TokenService
         }
 
         var (hash, _) = await SendTokenTransactionAsync(
-            wallet, attempt.Transaction, attempt.SpentOutputs, idempotencyKey, ct).ConfigureAwait(false);
+            wallet, attempt.Transaction, attempt.SpentOutputs, idempotencyKey, attempt.LockOwner, ct).ConfigureAwait(false);
         return new TokenTransferResult(hash);
     }
 
@@ -252,16 +252,16 @@ public static class TokenService
         // Only available outputs no other send from this wallet has picked (see TokenOutputLocks).
         ct.ThrowIfCancellationRequested();
         var selected = wallet.TokenOutputLocks.Acquire(
-            outputs, spendable => SelectTokenOutputs(spendable, request.Amount, strategy, bech32mTokenIdentifier));
+            outputs, spendable => SelectTokenOutputs(spendable, request.Amount, strategy, bech32mTokenIdentifier), out var lockOwner);
         try
         {
             var receiverOutput = new TokenOutputSpec(request.ReceiverIdentityPublicKey, request.TokenIdentifier, request.Amount);
             var draft = TransferDraft(wallet, selected, TransferOutputs(selected, [receiverOutput], wallet.IdentityPublicKey));
-            return new TokenTransferAttempts.Attempt(request, draft, selected);
+            return new TokenTransferAttempts.Attempt(request, draft, selected, lockOwner);
         }
         catch
         {
-            wallet.TokenOutputLocks.Release(selected);
+            wallet.TokenOutputLocks.Release(selected, lockOwner);
             throw;
         }
     }
@@ -296,7 +296,7 @@ public static class TokenService
 
         ct.ThrowIfCancellationRequested();
         var selected = wallet.TokenOutputLocks.Acquire(
-            outputs, spendable => SelectTokenOutputs(spendable, total, TokenSelectionStrategy.SmallFirst, bech32mTokenIdentifier));
+            outputs, spendable => SelectTokenOutputs(spendable, total, TokenSelectionStrategy.SmallFirst, bech32mTokenIdentifier), out var lockOwner);
         PartialTokenTransaction draft;
         try
         {
@@ -309,11 +309,11 @@ public static class TokenService
         }
         catch
         {
-            wallet.TokenOutputLocks.Release(selected);
+            wallet.TokenOutputLocks.Release(selected, lockOwner);
             throw;
         }
 
-        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
+        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, lockOwner, ct).ConfigureAwait(false);
         return hash;
     }
 
@@ -389,28 +389,31 @@ public static class TokenService
         // Every token is picked in one acquisition, so a token the wallet holds too little of
         // leaves no other token's outputs locked.
         ct.ThrowIfCancellationRequested();
-        var selected = wallet.TokenOutputLocks.Acquire(available, spendable =>
-        {
-            var picked = new List<OutputWithPreviousTransactionData>();
-            foreach (var token in order)
+        var selected = wallet.TokenOutputLocks.Acquire(
+            available,
+            spendable =>
             {
-                try
+                var picked = new List<OutputWithPreviousTransactionData>();
+                foreach (var token in order)
                 {
-                    picked.AddRange(SelectTokenOutputs(
-                        spendable.Where(o => o.Output.TokenIdentifier == token).ToList(), totals[token], strategy, names[token]));
+                    try
+                    {
+                        picked.AddRange(SelectTokenOutputs(
+                            spendable.Where(o => o.Output.TokenIdentifier == token).ToList(), totals[token], strategy, names[token]));
+                    }
+                    catch (SparkConfigurationException ex)
+                    {
+                        throw new SparkConfigurationException("token.transfer", $"{names[token]}: {ex.Message}", ex);
+                    }
                 }
-                catch (SparkConfigurationException ex)
-                {
-                    throw new SparkConfigurationException("token.transfer", $"{names[token]}: {ex.Message}", ex);
-                }
-            }
 
-            return picked.Count <= MaxTokenOutputsPerTx
-                ? picked
-                : throw new SparkConfigurationException(
-                    "token.transfer",
-                    $"The payments would spend {picked.Count} outputs, more than the {MaxTokenOutputsPerTx} one transaction may spend.");
-        });
+                return picked.Count <= MaxTokenOutputsPerTx
+                    ? picked
+                    : throw new SparkConfigurationException(
+                        "token.transfer",
+                        $"The payments would spend {picked.Count} outputs, more than the {MaxTokenOutputsPerTx} one transaction may spend.");
+            },
+            out var lockOwner);
 
         PartialTokenTransaction draft;
         try
@@ -419,11 +422,11 @@ public static class TokenService
         }
         catch
         {
-            wallet.TokenOutputLocks.Release(selected);
+            wallet.TokenOutputLocks.Release(selected, lockOwner);
             throw;
         }
 
-        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
+        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, lockOwner, ct).ConfigureAwait(false);
         return new TokenTransferResult(hash);
     }
 
@@ -450,22 +453,25 @@ public static class TokenService
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maxOutputs, MaxTokenOutputsPerTx);
 
         var available = await FetchTokenOutputsAsync(wallet, null, ct).ConfigureAwait(false);
-        var selected = wallet.TokenOutputLocks.Acquire(available, spendable =>
-        {
-            var picked = new List<OutputWithPreviousTransactionData>();
-            foreach (var token in spendable.GroupBy(o => o.Output.TokenIdentifier).Where(g => g.Count() > threshold))
+        var selected = wallet.TokenOutputLocks.Acquire(
+            available,
+            spendable =>
             {
-                var room = maxOutputs - picked.Count;
-                if (room < 2)
+                var picked = new List<OutputWithPreviousTransactionData>();
+                foreach (var token in spendable.GroupBy(o => o.Output.TokenIdentifier).Where(g => g.Count() > threshold))
                 {
-                    break;
+                    var room = maxOutputs - picked.Count;
+                    if (room < 2)
+                    {
+                        break;
+                    }
+
+                    picked.AddRange(OrderTokenOutputsAscending(token).Take(room));
                 }
 
-                picked.AddRange(OrderTokenOutputsAscending(token).Take(room));
-            }
-
-            return picked;
-        });
+                return picked;
+            },
+            out var lockOwner);
         if (selected.Count == 0)
         {
             return null;
@@ -486,11 +492,11 @@ public static class TokenService
         }
         catch
         {
-            wallet.TokenOutputLocks.Release(selected);
+            wallet.TokenOutputLocks.Release(selected, lockOwner);
             throw;
         }
 
-        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
+        var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, lockOwner, ct).ConfigureAwait(false);
         return new TokenOutputConsolidation(
             hash,
             selected.Count,
@@ -645,7 +651,7 @@ public static class TokenService
 
         ct.ThrowIfCancellationRequested();
         var selected = wallet.TokenOutputLocks.Acquire(
-            outputs, spendable => SelectTokenOutputs(spendable, amount, strategy, bech32mTokenIdentifier));
+            outputs, spendable => SelectTokenOutputs(spendable, amount, strategy, bech32mTokenIdentifier), out var lockOwner);
         PartialTokenTransaction draft;
         try
         {
@@ -654,11 +660,11 @@ public static class TokenService
         }
         catch
         {
-            wallet.TokenOutputLocks.Release(selected);
+            wallet.TokenOutputLocks.Release(selected, lockOwner);
             throw;
         }
 
-        var (hashHex, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
+        var (hashHex, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, lockOwner, ct).ConfigureAwait(false);
         return new TokenTransferResult(hashHex);
     }
 
@@ -949,17 +955,26 @@ public static class TokenService
     /// transfer (or as the issuer of a mint or create), and returns the final transaction's hash
     /// and, for a create, the token's identifier.
     /// </summary>
+    internal static Task<(string TransactionHashHex, byte[]? TokenIdentifier)> SendTokenTransactionAsync(
+        SparkWallet wallet,
+        PartialTokenTransaction draft,
+        IReadOnlyList<OutputWithPreviousTransactionData> spentOutputs,
+        string? idempotencyKey,
+        CancellationToken ct) =>
+        SendTokenTransactionAsync(wallet, draft, spentOutputs, idempotencyKey, lockOwner: 0, ct);
+
     internal static async Task<(string TransactionHashHex, byte[]? TokenIdentifier)> SendTokenTransactionAsync(
         SparkWallet wallet,
         PartialTokenTransaction draft,
         IReadOnlyList<OutputWithPreviousTransactionData> spentOutputs,
         string? idempotencyKey,
+        long lockOwner,
         CancellationToken ct)
     {
         var owners = OrderSpentOutputs(spentOutputs)
             .Select(o => o.Output.OwnerPublicKey.ToByteArray())
             .ToList();
-        return await BroadcastTokenTransactionV3Async(wallet, draft, spentOutputs, owners, idempotencyKey, ct).ConfigureAwait(false);
+        return await BroadcastTokenTransactionV3Async(wallet, draft, spentOutputs, owners, idempotencyKey, lockOwner, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -974,12 +989,13 @@ public static class TokenService
         IReadOnlyList<OutputWithPreviousTransactionData> spentOutputs,
         IReadOnlyList<byte[]> spentOutputOwners,
         string? idempotencyKey,
+        long lockOwner,
         CancellationToken ct)
     {
         // Release acquired locks only if cancellation or error occurs *before* the broadcast RPC is
         // dispatched (and when no idempotency cache entry holds the draft for retry). Once the RPC
         // goes out, the 30 s lock must stay so an in-flight transaction is never double-spent.
-        var canReleaseBeforeRpc = idempotencyKey is null && spentOutputs.Count > 0;
+        var canReleaseBeforeRpc = idempotencyKey is null && spentOutputs.Count > 0 && lockOwner != 0;
         var rpcDispatched = false;
         BroadcastTransactionResponse response;
         try
@@ -1009,7 +1025,7 @@ public static class TokenService
         {
             if (canReleaseBeforeRpc && !rpcDispatched)
             {
-                wallet.TokenOutputLocks.Release(spentOutputs);
+                wallet.TokenOutputLocks.Release(spentOutputs, lockOwner);
             }
 
             throw;
