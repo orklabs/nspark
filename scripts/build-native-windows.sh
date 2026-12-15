@@ -92,8 +92,9 @@ fi
 CARGO_HOME_RESOLVED="${CARGO_HOME:-$HOME/.cargo}"
 RUSTUP_HOME_RESOLVED="${RUSTUP_HOME:-$HOME/.rustup}"
 SPARK_DIR_REAL="$(cd "${SPARK_REPO}" && pwd -P)"
-REMAP_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME_RESOLVED}=/cargo --remap-path-prefix=${RUSTUP_HOME_RESOLVED}=/rustup --remap-path-prefix=${SPARK_DIR_REAL}=/build/spark --remap-path-prefix=${SPARK_REPO}=/build/spark --remap-path-prefix=${HOME}=/home/builder"
-REMAP_CFLAGS="-ffile-prefix-map=${CARGO_HOME_RESOLVED}=/cargo -ffile-prefix-map=${SPARK_DIR_REAL}=/build/spark -ffile-prefix-map=${SPARK_REPO}=/build/spark -ffile-prefix-map=${HOME}=/home/builder"
+# rustc and clang/gcc match remap prefixes in reverse order (last match wins): broadest ($HOME) first, most specific last.
+REMAP_RUSTFLAGS="--remap-path-prefix=${HOME}=/home/builder --remap-path-prefix=${CARGO_HOME_RESOLVED}=/cargo --remap-path-prefix=${RUSTUP_HOME_RESOLVED}=/rustup --remap-path-prefix=${SPARK_REPO}=/build/spark --remap-path-prefix=${SPARK_DIR_REAL}=/build/spark"
+REMAP_CFLAGS="-ffile-prefix-map=${HOME}=/home/builder -ffile-prefix-map=${CARGO_HOME_RESOLVED}=/cargo -ffile-prefix-map=${SPARK_REPO}=/build/spark -ffile-prefix-map=${SPARK_DIR_REAL}=/build/spark"
 
 for target in "${TARGETS[@]}"; do
     rid="$(target_to_rid "${target}")"
@@ -115,6 +116,12 @@ for target in "${TARGETS[@]}"; do
     dest_dir="${REPO_ROOT}/src/NSpark/runtimes/${rid}/native"
     mkdir -p "${dest_dir}"
     cp "${artifact}" "${dest_dir}/spark_frost.dll"
+
+    if strings "${dest_dir}/spark_frost.dll" | grep -E "(${HOME}|/Users/|antigravity|scratch/)" | head -n 1 | grep -q .; then
+        err "Host or checkout paths leaked into ${dest_dir}/spark_frost.dll"
+        strings "${dest_dir}/spark_frost.dll" | grep -E "(${HOME}|/Users/|antigravity|scratch/)" | head -n 10 >&2
+        exit 1
+    fi
 
     size=$(wc -c <"${dest_dir}/spark_frost.dll" | tr -d ' ')
     sha=$(shasum -a 256 "${dest_dir}/spark_frost.dll" | awk '{print $1}')

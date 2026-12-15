@@ -40,7 +40,7 @@ jobs:
       matrix:
         include:
           - { rid: osx-arm64,   os: macos-latest,    target: aarch64-apple-darwin,      artifact: libspark_frost.dylib }
-          - { rid: osx-x64,     os: macos-13,        target: x86_64-apple-darwin,       artifact: libspark_frost.dylib }
+          - { rid: osx-x64,     os: macos-latest,    target: x86_64-apple-darwin,       artifact: libspark_frost.dylib }
           - { rid: linux-x64,   os: ubuntu-latest,   target: x86_64-unknown-linux-gnu,  artifact: libspark_frost.so }
           - { rid: linux-arm64, os: ubuntu-24.04-arm,target: aarch64-unknown-linux-gnu, artifact: libspark_frost.so }
           - { rid: win-x64,     os: windows-latest,  target: x86_64-pc-windows-msvc,    artifact: spark_frost.dll }
@@ -61,9 +61,10 @@ jobs:
       - name: Apply adaptor-v2 patch and enable spark-frost-uniffi
         shell: bash
         run: |
+          PYTHON="$(command -v python3 || command -v python)"
           git -C spark apply "$PWD/nspark/scripts/patches/spark-frost-adaptor-v2.patch"
           if ! grep -q '"spark-frost-uniffi"' spark/signer/Cargo.toml; then
-            python3 -c '
+            "$PYTHON" -c '
           import pathlib
           p = pathlib.Path("spark/signer/Cargo.toml")
           p.write_text(p.read_text().replace("# \"spark-frost-uniffi\"", "\"spark-frost-uniffi\"", 1))
@@ -89,21 +90,71 @@ jobs:
           RUSTUP_HOME_RESOLVED="${RUSTUP_HOME:-$HOME/.rustup}"
           SPARK_DIR_REAL="$(cd .. && pwd -P)"
           export CARGO_INCREMENTAL=0
-          export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME_RESOLVED}=/cargo --remap-path-prefix=${RUSTUP_HOME_RESOLVED}=/rustup --remap-path-prefix=${SPARK_DIR_REAL}=/build/spark --remap-path-prefix=${HOME}=/home/builder"
-          export CFLAGS="-ffile-prefix-map=${CARGO_HOME_RESOLVED}=/cargo -ffile-prefix-map=${SPARK_DIR_REAL}=/build/spark -ffile-prefix-map=${HOME}=/home/builder"
+          # rustc and clang/gcc match remap prefixes in reverse order (last match wins), so broadest
+          # prefixes (home/workspace) MUST come first and most specific paths (spark checkout) last.
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            HOME_WIN="$(cygpath -w "${HOME}")"
+            CARGO_WIN="$(cygpath -w "${CARGO_HOME_RESOLVED}")"
+            RUSTUP_WIN="$(cygpath -w "${RUSTUP_HOME_RESOLVED}")"
+            SPARK_WIN="$(cygpath -w "${SPARK_DIR_REAL}")"
+            export RUSTFLAGS="--remap-path-prefix=${HOME_WIN}=/home/builder --remap-path-prefix=${CARGO_WIN}=/cargo --remap-path-prefix=${RUSTUP_WIN}=/rustup --remap-path-prefix=${SPARK_WIN}=/build/spark -C link-arg=/PDBALTPATH:spark_frost.pdb"
+          else
+            EXTRA_RUSTFLAGS=""
+            if [[ "${RUNNER_OS}" == "macOS" ]]; then
+              EXTRA_RUSTFLAGS=" -C link-arg=-Wl,-install_name,@rpath/libspark_frost.dylib"
+            fi
+            export RUSTFLAGS="--remap-path-prefix=${HOME}=/home/builder --remap-path-prefix=${CARGO_HOME_RESOLVED}=/cargo --remap-path-prefix=${RUSTUP_HOME_RESOLVED}=/rustup --remap-path-prefix=${SPARK_DIR_REAL}=/build/spark${EXTRA_RUSTFLAGS}"
+            export CFLAGS="-ffile-prefix-map=${HOME}=/home/builder -ffile-prefix-map=${CARGO_HOME_RESOLVED}=/cargo -ffile-prefix-map=${SPARK_DIR_REAL}=/build/spark"
+          fi
           cargo build --release -p spark-frost-uniffi --target ${{ matrix.target }}
 
       - name: Strip (Linux)
         if: runner.os == 'Linux'
         run: strip --strip-unneeded spark/signer/target/${{ matrix.target }}/release/${{ matrix.artifact }}
 
+      - name: Verify no host paths embedded
+        shell: bash
+        run: |
+          PYTHON="$(command -v python3 || command -v python)"
+          ARTIFACT="spark/signer/target/${{ matrix.target }}/release/${{ matrix.artifact }}"
+          "$PYTHON" - "$ARTIFACT" <<'PY'
+          import os, pathlib, re, sys
+
+          artifact = pathlib.Path(sys.argv[1])
+          data = artifact.read_bytes()
+          needles = [b"/Users/", b"/home/runner", b"runneradmin", b"antigravity", b"scratch/", b"\\a\\nspark\\"]
+          for var in ("HOME", "USERPROFILE", "GITHUB_WORKSPACE"):
+              val = os.environ.get(var)
+              if val and len(val) > 3:
+                  needles.append(val.encode("utf-8"))
+          hits = []
+          for m in re.findall(rb"[ -~]{8,}", data):
+              if any(n in m for n in needles):
+                  hits.append(m.decode("ascii", "ignore"))
+          if hits:
+              print(f"ERROR: host or checkout paths leaked into {artifact}:", file=sys.stderr)
+              for h in hits[:15]:
+                  print(f"  {h}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified no host paths embedded in {artifact}")
+          PY
+
       - name: Hash artifact
         shell: bash
         run: |
+          PYTHON="$(command -v python3 || command -v python)"
           mkdir -p out/${{ matrix.rid }}/native
           cp "spark/signer/target/${{ matrix.target }}/release/${{ matrix.artifact }}" \
              "out/${{ matrix.rid }}/native/${{ matrix.artifact }}"
-          ( cd out && shasum -a 256 "${{ matrix.rid }}/native/${{ matrix.artifact }}" ) | tee out/${{ matrix.rid }}.sha256
+          "$PYTHON" - "${{ matrix.rid }}" "${{ matrix.artifact }}" <<'PY'
+          import hashlib, pathlib, sys
+          rid, artifact = sys.argv[1], sys.argv[2]
+          rel = f"{rid}/native/{artifact}"
+          digest = hashlib.sha256((pathlib.Path("out") / rel).read_bytes()).hexdigest()
+          line = f"{digest}  {rel}\n"
+          pathlib.Path(f"out/{rid}.sha256").write_text(line)
+          print(line, end="")
+          PY
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
