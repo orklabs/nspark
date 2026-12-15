@@ -54,6 +54,14 @@ public sealed class SparkOptions
     public string SspUrl { get; set; } = DefaultSspUrl;
 
     /// <summary>
+    /// Optional Esplora block explorer base URL used to fetch and broadcast Bitcoin transactions.
+    /// When <c>null</c> (the default), uses <see cref="GetDefaultExplorerBaseUrl"/>
+    /// (<c>https://mempool.space/api</c> on mainnet, <c>http://localhost:3000</c> on regtest).
+    /// Mainnet requires <c>https://</c>; plaintext <c>http://</c> is refused on mainnet.
+    /// </summary>
+    public string? ExplorerBaseUrl { get; set; }
+
+    /// <summary>
     /// Your Lightspark partner token, if you have one — the reference SDK's
     /// <c>partnerJwtProvider</c>. It is sent to the SSP as <c>x-partner-jwt</c> with static
     /// deposit quotes and claims, the requests whose fees the SSP attributes to a partner, and
@@ -163,6 +171,51 @@ public sealed class SparkOptions
         }
 
         return key;
+    }
+
+    /// <summary>Default Esplora block explorer base URL for <paramref name="network"/>.</summary>
+    public static string GetDefaultExplorerBaseUrl(SparkNetwork network) => network switch
+    {
+        SparkNetwork.Mainnet => "https://mempool.space/api",
+        SparkNetwork.Regtest => "http://localhost:3000",
+        _ => throw new ArgumentOutOfRangeException(nameof(network)),
+    };
+
+    /// <summary>
+    /// Validated SSP URL (absolute HTTP(S); mainnet refuses plaintext <c>http://</c>).
+    /// </summary>
+    internal string ValidatedSspUrl() =>
+        ValidateEndpointUrl(SspUrl, "ssp.url", "SSP", allowPlaintext: Network != SparkNetwork.Mainnet);
+
+    /// <summary>
+    /// Validated block explorer base URL (trailing slash stripped; mainnet refuses plaintext <c>http://</c>).
+    /// </summary>
+    internal string ValidatedExplorerBaseUrl()
+    {
+        var raw = string.IsNullOrWhiteSpace(ExplorerBaseUrl) ? GetDefaultExplorerBaseUrl(Network) : ExplorerBaseUrl;
+        return ValidateEndpointUrl(raw, "explorer.url", "Block explorer", allowPlaintext: Network != SparkNetwork.Mainnet)
+            .TrimEnd('/');
+    }
+
+    private static string ValidateEndpointUrl(string? rawUrl, string operation, string label, bool allowPlaintext)
+    {
+        var trimmed = rawUrl?.Trim();
+        if (string.IsNullOrEmpty(trimmed)
+            || !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || string.IsNullOrEmpty(uri.Host))
+        {
+            throw new Exceptions.SparkConfigurationException(operation, $"Invalid {label} URL: '{rawUrl}'.");
+        }
+
+        var secure = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        var plaintext = string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase);
+        if (!secure && !(plaintext && allowPlaintext))
+        {
+            throw new Exceptions.SparkConfigurationException(
+                operation, $"{label} URL '{trimmed}' must use https:// on mainnet.");
+        }
+
+        return trimmed;
     }
 
     /// <summary>The threshold the Spark deployments use for a given operator count (2 of 3, 3 of 5).</summary>

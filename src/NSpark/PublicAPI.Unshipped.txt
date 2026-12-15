@@ -2169,6 +2169,9 @@ NSpark.SparkOptions.RequestRefreshToken.get -> bool
 NSpark.SparkOptions.RequestRefreshToken.set -> void
 NSpark.SparkOptions.VerifyClaimDecompositionAttestations.get -> bool
 NSpark.SparkOptions.VerifyClaimDecompositionAttestations.set -> void
+NSpark.SparkOptions.ExplorerBaseUrl.get -> string?
+NSpark.SparkOptions.ExplorerBaseUrl.set -> void
+static NSpark.SparkOptions.GetDefaultExplorerBaseUrl(NSpark.SparkNetwork network) -> string!
 NSpark.Models.SparkExitChain
 NSpark.Models.SparkExitChain.<Clone>$() -> NSpark.Models.SparkExitChain!
 NSpark.Models.SparkExitChain.Deconstruct(out string! LeafId, out System.Collections.Generic.IReadOnlyList<NSpark.Models.SparkExitPackage!>! Packages) -> void

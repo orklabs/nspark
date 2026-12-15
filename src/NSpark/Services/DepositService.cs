@@ -20,6 +20,7 @@ public static class DepositService
 {
     private const uint InitialRefundSequence = 2000;
     private const uint DirectTimelockOffset = 50;
+    private static readonly TimeSpan ExplorerRequestTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>
     /// Generate a one-time deposit address for receiving on-chain BTC into the Spark wallet.
@@ -892,10 +893,15 @@ public static class DepositService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
+        var baseUrl = wallet.Options.ValidatedExplorerBaseUrl();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(ExplorerRequestTimeout);
+        var requestCt = timeoutCts.Token;
+
         using var content = new StringContent(txHex, Encoding.UTF8, "text/plain");
         using var response = await wallet.Client.HttpClient.PostAsync(
-            new Uri($"{ExplorerBaseUrl(wallet)}/tx"), content, ct).ConfigureAwait(false);
-        var body = (await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).Trim();
+            new Uri($"{baseUrl}/tx"), content, requestCt).ConfigureAwait(false);
+        var body = (await response.Content.ReadAsStringAsync(requestCt).ConfigureAwait(false)).Trim();
         if (!response.IsSuccessStatusCode)
         {
             throw new SparkDepositException("deposit.broadcast", $"Failed to broadcast the transaction: {body}");
@@ -905,10 +911,6 @@ public static class DepositService
     }
 
     // ── Internal helpers ──
-
-    private static string ExplorerBaseUrl(SparkWallet wallet) => wallet.Options.Network == SparkNetwork.Mainnet
-        ? "https://mempool.space/api"
-        : "http://localhost:3000";
 
     /// <summary>A deposit transaction from the block explorer, checked to hash to <paramref name="txid"/>.</summary>
     internal static async Task<RawTransaction> FetchDepositTransactionAsync(
@@ -955,15 +957,20 @@ public static class DepositService
         SparkWallet wallet, string txId, CancellationToken ct)
     {
         var txid = DepositOutpoint.NormalizedTxid(txId);
+        var baseUrl = wallet.Options.ValidatedExplorerBaseUrl();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(ExplorerRequestTimeout);
+        var requestCt = timeoutCts.Token;
+
         using var response = await wallet.Client.HttpClient.GetAsync(
-            new Uri($"{ExplorerBaseUrl(wallet)}/tx/{txid}/hex"), ct).ConfigureAwait(false);
+            new Uri($"{baseUrl}/tx/{txid}/hex"), requestCt).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             throw new SparkDepositException(
                 "deposit.fetch", $"Failed to fetch raw transaction {txid} (HTTP {(int)response.StatusCode}).");
         }
 
-        var hexString = (await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).Trim();
+        var hexString = (await response.Content.ReadAsStringAsync(requestCt).ConfigureAwait(false)).Trim();
         try
         {
             var bytes = Convert.FromHexString(hexString);

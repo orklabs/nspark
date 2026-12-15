@@ -67,6 +67,8 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(loggerFactory);
 
         _options = options.Value;
+        var validatedSspUrl = _options.ValidatedSspUrl();
+        _ = _options.ValidatedExplorerBaseUrl();
         _httpClient = httpClient;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<SparkConnection>();
@@ -84,7 +86,7 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
             loggerFactory.CreateLogger<SparkAuthenticator>(),
             clock: _timeSync,
             requestRefreshToken: _options.RequestRefreshToken);
-        _sspAuthenticator = new SspAuthenticator(_httpClient, _options.SspUrl);
+        _sspAuthenticator = new SspAuthenticator(_httpClient, validatedSspUrl);
 
         _logger.LogInformation(
             LogEvents.ClientReady,
@@ -170,7 +172,7 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
 
         var sspClient = new SspGraphQLClient(
             _httpClient,
-            _options.SspUrl,
+            _options.ValidatedSspUrl(),
             innerCt => _sspAuthenticator.GetTokenAsync(signer, identityPubKey, innerCt),
             token => _sspAuthenticator.Invalidate(identityPubKey, token),
             partnerJwt: _options.PartnerJwtProvider);
