@@ -49,6 +49,12 @@ internal static class DepositAddressVerifier
                 Operation, $"Deposit address {address.Address_} comes without a proof of possession and operator signatures.");
         }
 
+        if (options.SigningOperators is null || options.SigningOperators.Length == 0)
+        {
+            throw new SparkUntrustedResponseException(
+                Operation, "Cannot verify deposit address without configured signing operators.");
+        }
+
         var verifyingKey = address.VerifyingKey.ToByteArray();
         string? expectedAddress;
         try
@@ -67,11 +73,21 @@ internal static class DepositAddressVerifier
         }
 
         var operatorPublicKey = SubtractPublicKeys(verifyingKey, userSigningPublicKey);
-        var message = SparkTaggedHash.Create("spark", "deposit", "proof_of_possession")
-            .AddBytes(identityPublicKey)
-            .AddBytes(operatorPublicKey)
-            .AddBytes(Encoding.UTF8.GetBytes(address.Address_))
-            .Hash();
+        byte[] message;
+        try
+        {
+            message = SparkTaggedHash.Create("spark", "deposit", "proof_of_possession")
+                .AddBytes(identityPublicKey)
+                .AddBytes(operatorPublicKey)
+                .AddBytes(Encoding.UTF8.GetBytes(address.Address_))
+                .Hash();
+        }
+        catch (Exception ex) when (ex is not SparkException and not OperationCanceledException)
+        {
+            throw new SparkUntrustedResponseException(
+                Operation, $"Deposit address {address.Address_} failed proof verification: {ex.Message}", ex);
+        }
+
         if (!VerifySchnorr(proof.ProofOfPossessionSignature.ToByteArray(), message, operatorPublicKey))
         {
             throw new SparkUntrustedResponseException(
@@ -104,6 +120,87 @@ internal static class DepositAddressVerifier
                 throw new SparkUntrustedResponseException(
                     Operation,
                     $"Deposit address {address.Address_} lacks a valid signature from operator {signingOperator.Identifier}.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Verifies a deposit address returned by a coordinator query: checks P2TR verifying-key
+    /// binding (always for static addresses, and whenever <c>verifying_public_key</c> is present
+    /// on unused queries), and when a proof of possession is included verifies it against the
+    /// configured operators. For static addresses where the coordinator omits
+    /// <c>user_signing_public_key</c>, falls back to <paramref name="fallbackStaticUserSigningPublicKey"/>.
+    /// </summary>
+    internal static void VerifyQueriedDepositAddress(
+        DepositAddressQueryResult deposit,
+        byte[] identityPublicKey,
+        byte[]? fallbackStaticUserSigningPublicKey,
+        bool isStatic,
+        SparkOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(deposit);
+        var verifyingKey = deposit.VerifyingPublicKey.ToByteArray();
+        if (isStatic || verifyingKey.Length > 0)
+        {
+            string? expectedAddress;
+            try
+            {
+                expectedAddress = RenewalService.LeafNodeAddress(verifyingKey, options.Network);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                expectedAddress = null;
+            }
+
+            if (!string.Equals(expectedAddress, deposit.DepositAddress, StringComparison.Ordinal))
+            {
+                throw new SparkUntrustedResponseException(
+                    Operation, $"Queried deposit address {deposit.DepositAddress} does not pay its verifying key.");
+            }
+        }
+
+        var proof = deposit.ProofOfPossession;
+        if (proof is not null && !proof.ProofOfPossessionSignature.IsEmpty && proof.AddressSignatures.Count > 0)
+        {
+            byte[] userKey;
+            if (isStatic && deposit.UserSigningPublicKey.IsEmpty)
+            {
+                if (fallbackStaticUserSigningPublicKey is null)
+                {
+                    return;
+                }
+
+                userKey = fallbackStaticUserSigningPublicKey;
+            }
+            else
+            {
+                userKey = deposit.UserSigningPublicKey.ToByteArray();
+            }
+
+            if (userKey.Length != 33)
+            {
+                throw new SparkUntrustedResponseException(
+                    Operation, $"Queried deposit address {deposit.DepositAddress} has a malformed user signing key.");
+            }
+
+            var addressProto = new Address
+            {
+                Address_ = deposit.DepositAddress,
+                VerifyingKey = deposit.VerifyingPublicKey,
+                DepositAddressProof = proof,
+            };
+            try
+            {
+                Verify(addressProto, userKey, identityPublicKey, isStatic, options);
+            }
+            catch (SparkException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new SparkUntrustedResponseException(
+                    Operation, $"Queried deposit address {deposit.DepositAddress} failed proof verification: {ex.Message}", ex);
             }
         }
     }

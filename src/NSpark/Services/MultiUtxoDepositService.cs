@@ -73,6 +73,12 @@ public static class MultiUtxoDepositService
         }
 
         var depositAddress = candidates.First(c => string.Equals(c.DepositAddress, address, StringComparison.Ordinal));
+        DepositAddressVerifier.VerifyQueriedDepositAddress(
+            depositAddress,
+            wallet.IdentityPublicKey,
+            fallbackStaticUserSigningPublicKey: null,
+            isStatic: false,
+            options);
         var leafId = depositAddress.LeafId;
         var verifyingKey = depositAddress.VerifyingPublicKey.ToByteArray();
         var signingPublicKey = await wallet.Signer.GetLeafPublicKeyAsync(leafId, ct).ConfigureAwait(false);

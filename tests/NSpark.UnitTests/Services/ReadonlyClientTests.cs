@@ -45,9 +45,10 @@ public class ReadonlyClientTests
             response.OutputsWithPreviousTransactionData.Add(TokenOutputLockTests.Output(1, 5, TokenOutputStatus.PendingOutbound, owner: Subject));
             return response;
         });
+        var staticAddress = RenewalService.LeafNodeAddress(Counterparty, SparkNetwork.Regtest);
         state.Answer("query_static_deposit_addresses", _ => new QueryStaticDepositAddressesResponse
         {
-            DepositAddresses = { new DepositAddressQueryResult { DepositAddress = "bcrt1pstatic", VerifyingPublicKey = ByteString.CopyFrom(Counterparty) } },
+            DepositAddresses = { new DepositAddressQueryResult { DepositAddress = staticAddress, VerifyingPublicKey = ByteString.CopyFrom(Counterparty) } },
         });
         state.Answer("query_unused_deposit_addresses", _ => new QueryUnusedDepositAddressesResponse
         {
@@ -84,7 +85,7 @@ public class ReadonlyClientTests
         token.OwnedBalance.Should().Be((UInt128)75);
         token.AvailableToSendBalance.Should().Be((UInt128)70);
         (await reader.GetTokenBalancesAsync(Address, [TokenOutputLockTests.Token], ct)).Should().ContainSingle();
-        (await reader.GetStaticDepositAddressesAsync(Address, ct)).Should().ContainSingle().Which.Address.Should().Be("bcrt1pstatic");
+        (await reader.GetStaticDepositAddressesAsync(Address, ct)).Should().ContainSingle().Which.Address.Should().Be(staticAddress);
         var unused = (await reader.GetUnusedDepositAddressesAsync(Address, limit: 10, offset: 20, ct: ct)).Should().ContainSingle().Subject;
         unused.Address.Should().Be("bcrt1punused");
         unused.LeafId.Should().Be("0f9bba45-3c56-4a1a-9b0e-2f6e3f1c8f01");

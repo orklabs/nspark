@@ -89,11 +89,18 @@ public static class DepositService
         // The deposit transaction, checked to be the one asked for.
         var depositTx = await wallet.FetchDepositTransactionAsync(depositTxId, ct).ConfigureAwait(false);
 
-        // Every unused deposit address, and the output that pays one of them.
+        // Every unused deposit address, and the output that pays one of them. Verify only the
+        // matched address so one unrelated bad unused address cannot block claiming a valid deposit.
         var candidates = await UnusedLeafDepositAddressesAsync(wallet, ct).ConfigureAwait(false);
         var (outputIndex, matchedAddress) = DepositHelpers.MatchDepositOutput(
             depositTx, candidates.Select(c => c.DepositAddress), vout, wallet.Options.Network);
         var depositInfo = candidates.First(c => string.Equals(c.DepositAddress, matchedAddress, StringComparison.Ordinal));
+        DepositAddressVerifier.VerifyQueriedDepositAddress(
+            depositInfo,
+            wallet.IdentityPublicKey,
+            fallbackStaticUserSigningPublicKey: null,
+            isStatic: false,
+            wallet.Options);
         await CreateTreeRootAsync(wallet, depositTx, outputIndex, depositInfo, ct).ConfigureAwait(false);
     }
 
@@ -151,6 +158,12 @@ public static class DepositService
         {
             if (byScript.TryGetValue(Convert.ToHexString(depositTx.Outputs[i].ScriptPubKey), out var depositInfo))
             {
+                DepositAddressVerifier.VerifyQueriedDepositAddress(
+                    depositInfo,
+                    wallet.IdentityPublicKey,
+                    fallbackStaticUserSigningPublicKey: null,
+                    isStatic: false,
+                    wallet.Options);
                 var node = await CreateTreeRootAsync(wallet, depositTx, (uint)i, depositInfo, ct).ConfigureAwait(false);
                 leaves.Add(new SparkLeaf(node.Id, node.TreeId, (long)node.Value, node.Status) { Node = node });
             }
@@ -316,17 +329,28 @@ public static class DepositService
     }
 
     /// <summary>Query all static deposit addresses of this wallet.</summary>
-    public static Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
+    public static async Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
         this SparkWallet wallet,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        return QueryStaticDepositAddressesAsync(wallet.Reader, wallet.IdentityPublicKey, ct);
+        return await QueryStaticDepositAddressesAsync(
+            wallet.Reader,
+            wallet.IdentityPublicKey,
+            () => wallet.Signer.GetStaticDepositPublicKeyAsync(0, ct),
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>The static deposit addresses of the wallet with identity <paramref name="owner"/>.</summary>
-    internal static async Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
-        OperatorReader reader, byte[] owner, CancellationToken ct)
+    internal static Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
+        OperatorReader reader, byte[] owner, CancellationToken ct) =>
+        QueryStaticDepositAddressesAsync(reader, owner, getDefaultStaticUserKey: null, ct);
+
+    private static async Task<IReadOnlyList<StaticDepositAddress>> QueryStaticDepositAddressesAsync(
+        OperatorReader reader,
+        byte[] owner,
+        Func<Task<byte[]>>? getDefaultStaticUserKey,
+        CancellationToken ct)
     {
         var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
         var response = await reader.Coordinator().query_static_deposit_addressesAsync(
@@ -339,9 +363,28 @@ public static class DepositService
             headers,
             cancellationToken: ct).ConfigureAwait(false);
 
-        return response.DepositAddresses
-            .Select(d => new StaticDepositAddress(d.DepositAddress, d.VerifyingPublicKey.ToByteArray()))
-            .ToList();
+        byte[]? fallbackStaticUserKey = null;
+        var result = new List<StaticDepositAddress>(response.DepositAddresses.Count);
+        foreach (var deposit in response.DepositAddresses)
+        {
+            if (deposit.ProofOfPossession is not null
+                && deposit.UserSigningPublicKey.IsEmpty
+                && fallbackStaticUserKey is null
+                && getDefaultStaticUserKey is not null)
+            {
+                fallbackStaticUserKey = await getDefaultStaticUserKey().ConfigureAwait(false);
+            }
+
+            if (!deposit.VerifyingPublicKey.IsEmpty || deposit.ProofOfPossession is not null)
+            {
+                DepositAddressVerifier.VerifyQueriedDepositAddress(
+                    deposit, owner, fallbackStaticUserKey, isStatic: true, reader.Options);
+            }
+
+            result.Add(new StaticDepositAddress(deposit.DepositAddress, deposit.VerifyingPublicKey.ToByteArray()));
+        }
+
+        return result;
     }
 
     /// <summary>
