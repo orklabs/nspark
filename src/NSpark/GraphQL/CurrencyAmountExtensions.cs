@@ -32,18 +32,49 @@ internal static class CurrencyAmountExtensions
     /// </param>
     public static long ToSats(long originalValue, string? originalUnit)
     {
-        return (originalUnit ?? string.Empty).ToUpperInvariant() switch
+        try
         {
-            "SATOSHI" => originalValue,
-            "MILLISATOSHI" => (originalValue + 999) / 1000,
-            "BITCOIN" => originalValue * 100_000_000L,
-            "MILLIBITCOIN" => originalValue * 100_000L,
-            "MICROBITCOIN" => originalValue * 100L,
-            "NANOBITCOIN" => (originalValue + 9) / 10,
-            // Unknown unit — default to sats so we still produce *some* answer.
-            // The SSP doesn't return fiat units for fee fields in practice.
-            _ => originalValue,
-        };
+            return (originalUnit ?? string.Empty).ToUpperInvariant() switch
+            {
+                "SATOSHI" => originalValue,
+                "MILLISATOSHI" => originalValue >= 0
+                    ? checked((originalValue / 1000) + (originalValue % 1000 == 0 ? 0 : 1))
+                    : originalValue / 1000,
+                "BITCOIN" => checked(originalValue * 100_000_000L),
+                "MILLIBITCOIN" => checked(originalValue * 100_000L),
+                "MICROBITCOIN" => checked(originalValue * 100L),
+                "NANOBITCOIN" => originalValue >= 0
+                    ? checked((originalValue / 10) + (originalValue % 10 == 0 ? 0 : 1))
+                    : originalValue / 10,
+                // Unknown unit — default to sats so we still produce *some* answer.
+                // The SSP doesn't return fiat units for fee fields in practice.
+                _ => originalValue,
+            };
+        }
+        catch (OverflowException ex)
+        {
+            throw new Exceptions.SparkUntrustedResponseException(
+                "ssp.amount", $"The SSP's currency amount overflows satoshis ({originalValue} {originalUnit}).", ex);
+        }
+    }
+
+    /// <summary>
+    /// An SSP fee (<c>original_value</c> in <c>original_unit</c>) in whole sats, strictly: SATOSHI
+    /// as is, MILLISATOSHI rounded up; any other unit, a missing unit or a negative value is
+    /// refused, as the reference SDK refuses a fee estimate in another unit. A fee read in the
+    /// wrong unit would be capped against the wrong number and, for Lightning, underpaid after the
+    /// leaves were locked.
+    /// </summary>
+    /// <exception cref="Exceptions.SparkUntrustedResponseException">The amount is not one of those.</exception>
+    public static long ToFeeSats(long? originalValue, string? originalUnit, string field)
+    {
+        if (originalValue is not { } value)
+        {
+            throw new Exceptions.SparkUntrustedResponseException(
+                "ssp.amount", $"The SSP's {field} has no numeric value.");
+        }
+
+        return ToFeeSats(value, originalUnit, field);
     }
 
     /// <summary>

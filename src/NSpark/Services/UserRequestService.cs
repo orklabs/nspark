@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NSpark.GraphQL;
@@ -318,7 +317,7 @@ internal static class UserRequestParser
 
     private static DateTimeOffset? Time(JsonElement parent, string name) =>
         UserRequestService.String(parent, name) is { } text
-        && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)
+        && Connection.SspGraphQL.TryParseIso8601Utc(text, out var time)
             ? time
             : null;
 }

@@ -51,6 +51,7 @@ internal sealed class GrpcConnectionPool : IDisposable
     internal const string SparkServiceName = "spark.SparkService";
     internal const string SubscribeToEventsMethod = "subscribe_to_events";
     internal const string StartTransferMethod = "start_transfer_v2";
+    internal const string StartTransferV3Method = "start_transfer_v3";
 
     /// <summary>
     /// The reference SDK's retry policy: up to 3 attempts, 1 s → 10 s exponential backoff, on
@@ -71,6 +72,7 @@ internal sealed class GrpcConnectionPool : IDisposable
     private readonly ServerTimeSync _clock;
     private readonly OperatorTransportInterceptor _transportInterceptor;
     private readonly HttpMessageHandler? _httpHandler;
+    private int _disposed;
 
     /// <summary>Pool of TLS-or-plaintext channels; plaintext only when <paramref name="allowPlaintext"/>.</summary>
     public GrpcConnectionPool(IReadOnlyList<string> soAddresses, bool allowPlaintext = false, ServerTimeSync? clock = null)
@@ -179,6 +181,10 @@ internal sealed class GrpcConnectionPool : IDisposable
             },
             new MethodConfig
             {
+                Names = { new MethodName { Service = SparkServiceName, Method = StartTransferV3Method } },
+            },
+            new MethodConfig
+            {
                 Names = { new MethodName { Service = AuthnService } },
             },
         },
@@ -239,6 +245,7 @@ internal sealed class GrpcConnectionPool : IDisposable
     /// </summary>
     public CallInvoker GetLargeMessageCallInvoker(string address)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (!_channels.ContainsKey(address))
         {
             return GetCallInvoker(address);
@@ -248,6 +255,7 @@ internal sealed class GrpcConnectionPool : IDisposable
             address,
             a => new Lazy<(GrpcChannel, CallInvoker)>(() =>
             {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
                 var channel = GrpcChannel.ForAddress(a, CreateChannelOptions(LargeMessageMaxBytes));
                 return (channel, channel.CreateCallInvoker().Intercept(_transportInterceptor));
             }));
@@ -275,7 +283,52 @@ internal sealed class GrpcConnectionPool : IDisposable
         return new SparkTokenService.SparkTokenServiceClient(GetCallInvoker(address));
     }
 
+    /// <summary>
+    /// Gracefully shut down every open channel so in-flight RPCs can finish before channels are
+    /// disposed, matching Swift's <c>beginGracefulShutdown()</c> and Kotlin's <c>close()</c>.
+    /// </summary>
+    public async Task ShutdownAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        var tasks = new List<Task>(_channels.Count + _largeMessage.Count);
+        foreach (var channel in _channels.Values)
+        {
+            tasks.Add(channel.ShutdownAsync());
+        }
+
+        foreach (var lazy in _largeMessage.Values)
+        {
+            if (lazy.IsValueCreated)
+            {
+                tasks.Add(lazy.Value.Channel.ShutdownAsync());
+            }
+        }
+
+        try
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        finally
+        {
+            DisposeChannels();
+        }
+    }
+
     public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        DisposeChannels();
+    }
+
+    private void DisposeChannels()
     {
         foreach (var channel in _channels.Values)
         {

@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Security.Cryptography;
 using NSpark.Exceptions;
 using NSpark.GraphQL;
@@ -15,6 +14,7 @@ namespace NSpark.Connection;
 internal sealed class SspAuthenticator
 {
     private static readonly TimeSpan TokenRefreshBuffer = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan AuthTimeout = TimeSpan.FromSeconds(30);
 
     private readonly HttpClient _httpClient;
     private readonly string _sspUrl;
@@ -78,6 +78,9 @@ internal sealed class SspAuthenticator
         }
     }
 
+    /// <summary>Drop all cached SSP session tokens (called on connection disposal).</summary>
+    public void ClearCache() => _cache.Clear();
+
     private async Task<CachedToken> AuthenticateAndCacheAsync(ISparkSigner signer, byte[] identityPubKey, string cacheKey)
     {
         var token = await AuthenticateAsync(signer, identityPubKey).ConfigureAwait(false);
@@ -88,11 +91,13 @@ internal sealed class SspAuthenticator
     private async Task<CachedToken> AuthenticateAsync(ISparkSigner signer, byte[] identityPubKey)
     {
         var identityPubKeyHex = Convert.ToHexString(identityPubKey).ToLowerInvariant();
+        using var authCts = new CancellationTokenSource(AuthTimeout);
+        var authCt = authCts.Token;
 
         // Step 1: Get challenge (no auth required)
         var challengeResponse = await SspGraphQL.PostAsync<GetChallengeResponse>(
             _httpClient, _sspUrl, token: null, Mutations.GetChallenge,
-            new { public_key = identityPubKeyHex }, _retry, CancellationToken.None).ConfigureAwait(false);
+            new { public_key = identityPubKeyHex }, _retry, authCt).ConfigureAwait(false);
 
         var protectedChallenge = challengeResponse.GetChallenge?.ProtectedChallenge
             ?? throw new SparkAuthenticationException("ssp.authenticate", "The SSP returned no challenge.");
@@ -100,10 +105,10 @@ internal sealed class SspAuthenticator
         // Step 2: Sign the challenge (SSP uses base64url encoding)
         var challengeBytes = DecodeBase64Url(protectedChallenge);
         var challengeHash = SHA256.HashData(challengeBytes);
-        var signature = await signer.SignWithIdentityKeyAsync(challengeHash).ConfigureAwait(false);
+        var signature = await signer.SignWithIdentityKeyAsync(challengeHash, authCt).ConfigureAwait(false);
         var signatureBase64 = Convert.ToBase64String(signature);
 
-        // Step 3: Verify challenge and get token
+        // Step 3: Verify challenge and get token (one-shot: never replay a consumed challenge)
         var verifyResponse = await SspGraphQL.PostAsync<VerifyChallengeResponse>(
             _httpClient, _sspUrl, token: null, Mutations.VerifyChallenge,
             new
@@ -111,12 +116,16 @@ internal sealed class SspAuthenticator
                 protected_challenge = protectedChallenge,
                 signature = signatureBase64,
                 identity_public_key = identityPubKeyHex,
-            }, _retry, CancellationToken.None).ConfigureAwait(false);
+            }, SspRetryPolicy.None, authCt).ConfigureAwait(false);
 
         var data = verifyResponse.VerifyChallenge
             ?? throw new SparkAuthenticationException("ssp.authenticate", "The SSP returned no session.");
-        var expiresAt = DateTimeOffset.TryParse(
-            data.ValidUntil, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var validUntil)
+        if (string.IsNullOrWhiteSpace(data.SessionToken))
+        {
+            throw new SparkAuthenticationException("ssp.authenticate", "The SSP returned an empty session token.");
+        }
+
+        var expiresAt = SspGraphQL.TryParseIso8601Utc(data.ValidUntil, out var validUntil)
             ? validUntil
             : DateTimeOffset.UtcNow.AddHours(1);
         return new CachedToken(data.SessionToken, expiresAt);

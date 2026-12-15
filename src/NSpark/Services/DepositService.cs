@@ -736,7 +736,12 @@ public static class DepositService
 
         var quote = response.StaticDepositQuote
             ?? throw new SparkUntrustedResponseException("deposit.static.quote", "The SSP returned no static deposit quote.");
-        return new DepositFeeEstimate(CreditAmountSats: quote.CreditAmountSats, Signature: quote.Signature);
+        if (quote.CreditAmountSats is not { } creditAmountSats || string.IsNullOrWhiteSpace(quote.Signature))
+        {
+            throw new SparkUntrustedResponseException("deposit.static.quote", "The SSP's static deposit quote is incomplete.");
+        }
+
+        return new DepositFeeEstimate(CreditAmountSats: creditAmountSats, Signature: quote.Signature);
     }
 
     /// <summary>

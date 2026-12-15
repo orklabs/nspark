@@ -56,7 +56,8 @@ public static class WebhookService
             throw new ArgumentException("Name at least one event type, and no default value.", nameof(eventTypes));
         }
 
-        var response = await wallet.SspClient.ExecuteAsync<RegisterWalletWebhookResponse>(
+        // One-shot: retrying after an ambiguous drop could register a duplicate webhook and evict an older one.
+        var response = await wallet.SspClient.ExecuteOnceAsync<RegisterWalletWebhookResponse>(
             Mutations.RegisterWalletWebhook,
             new
             {
@@ -86,9 +87,10 @@ public static class WebhookService
             Queries.ListWalletWebhooks, new { }, ct).ConfigureAwait(false);
 
         return (response.WalletWebhooks?.Webhooks ?? [])
+            .Where(webhook => webhook is not null)
             .Select(webhook => new SparkWebhook(
-                webhook.WebhookId,
-                webhook.Url,
+                webhook.WebhookId ?? string.Empty,
+                webhook.Url ?? string.Empty,
                 (webhook.EventTypes ?? [])
                     .Where(name => !string.IsNullOrWhiteSpace(name))
                     .Select(name => new SparkWebhookEventType(name))

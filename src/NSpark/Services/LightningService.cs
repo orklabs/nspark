@@ -215,9 +215,7 @@ public static class LightningService
             PaymentRequest: invoiceData.EncodedInvoice,
             PaymentHash: paymentHashHex,
             AmountSats: amountSats,
-            ExpiresAt: DateTimeOffset.TryParse(
-                invoiceData.ExpiresAt, System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AssumeUniversal, out var expiresAt)
+            ExpiresAt: Connection.SspGraphQL.TryParseIso8601Utc(invoiceData.ExpiresAt, out var expiresAt)
                 ? expiresAt
                 : decodedInvoice.ExpiresAt,
             RequestId: requestData.Id);
@@ -300,8 +298,8 @@ public static class LightningService
         }
 
         // Honour the SSP's CurrencyAmount unit discriminator.
-        long? feeSats = data.SendFee is { } fee
-            ? CurrencyAmountExtensions.ToSats(fee.OriginalValue, fee.OriginalUnit)
+        long? feeSats = data.SendFee is { OriginalValue: { } rawFee } fee
+            ? CurrencyAmountExtensions.ToSats(rawFee, fee.OriginalUnit)
             : null;
 
         // The SSP's payment-hash field doesn't appear on LightningSendRequest, so we don't have it

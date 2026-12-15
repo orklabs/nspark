@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NSpark.Exceptions;
@@ -40,21 +43,34 @@ internal sealed class SspGraphQLClient
     }
 
     public Task<T> ExecuteAsync<T>(string query, object? variables = null, CancellationToken ct = default) =>
-        ExecuteAsync<T>(query, variables, partnerJwt: null, ct);
+        ExecuteAsync<T>(query, variables, partnerJwt: null, _retry, ct);
+
+    /// <summary>
+    /// Single-attempt GraphQL execution (no transport retries on 502-504 or dropped connections)
+    /// for non-idempotent mutations such as webhook registration. Still re-authenticates once if
+    /// the SSP rejects a stale session token before executing.
+    /// </summary>
+    public Task<T> ExecuteOnceAsync<T>(string query, object? variables = null, CancellationToken ct = default) =>
+        ExecuteAsync<T>(query, variables, partnerJwt: null, SspRetryPolicy.None, ct);
 
     /// <summary>
     /// <see cref="ExecuteAsync{T}(string, object?, CancellationToken)"/> for a request whose fees
     /// the SSP attributes to a partner: it carries the partner token, if there is one.
     /// </summary>
     public async Task<T> ExecuteAttributedAsync<T>(string query, object? variables = null, CancellationToken ct = default) =>
-        await ExecuteAsync<T>(query, variables, await PartnerJwtAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        await ExecuteAsync<T>(query, variables, await PartnerJwtAsync(ct).ConfigureAwait(false), _retry, ct).ConfigureAwait(false);
 
-    private async Task<T> ExecuteAsync<T>(string query, object? variables, string? partnerJwt, CancellationToken ct)
+    private async Task<T> ExecuteAsync<T>(
+        string query,
+        object? variables,
+        string? partnerJwt,
+        SspRetryPolicy retry,
+        CancellationToken ct)
     {
         var token = await _getToken(ct).ConfigureAwait(false);
         try
         {
-            return await SspGraphQL.PostAsync<T>(_httpClient, _sspUrl, token, query, variables, _retry, ct, partnerJwt).ConfigureAwait(false);
+            return await SspGraphQL.PostAsync<T>(_httpClient, _sspUrl, token, query, variables, retry, ct, partnerJwt).ConfigureAwait(false);
         }
         catch (SparkSspException ex) when (IsAuthFailure(ex))
         {
@@ -63,7 +79,7 @@ internal sealed class SspGraphQLClient
             // every SSP call — fee quotes, coop exits, invoices — until the process restarts.
             _invalidateToken(token);
             token = await _getToken(ct).ConfigureAwait(false);
-            return await SspGraphQL.PostAsync<T>(_httpClient, _sspUrl, token, query, variables, _retry, ct, partnerJwt).ConfigureAwait(false);
+            return await SspGraphQL.PostAsync<T>(_httpClient, _sspUrl, token, query, variables, retry, ct, partnerJwt).ConfigureAwait(false);
         }
     }
 
@@ -140,6 +156,39 @@ internal sealed record SspRetryPolicy(int MaxRetries, TimeSpan BaseDelay, TimeSp
     public static bool IsRetryableStatus(HttpStatusCode status) =>
         status is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
 
+    /// <summary>
+    /// Whether a transport <see cref="HttpRequestException"/> is worth retrying. Transient network
+    /// and TLS handshake drops retry; TLS certificate / authentication validation failures
+    /// (<see cref="AuthenticationException"/> not caused by an <see cref="IOException"/> or
+    /// <see cref="SocketException"/>) never retry.
+    /// </summary>
+    public static bool IsRetryableNetworkError(HttpRequestException exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is AuthenticationException authEx)
+            {
+                return HasTransientTransportCause(authEx.InnerException);
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasTransientTransportCause(Exception? exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is IOException or SocketException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public TimeSpan DelayAfter(int attempt)
     {
         var factor = Math.Pow(2, Math.Min(attempt, 20));
@@ -164,7 +213,7 @@ internal sealed record SspRetryPolicy(int MaxRetries, TimeSpan BaseDelay, TimeSp
             {
                 response = await http.SendAsync(request, ct).ConfigureAwait(false);
             }
-            catch (HttpRequestException) when (attempt < MaxRetries && !ct.IsCancellationRequested)
+            catch (HttpRequestException ex) when (attempt < MaxRetries && !ct.IsCancellationRequested && IsRetryableNetworkError(ex))
             {
                 await Task.Delay(DelayAfter(attempt), ct).ConfigureAwait(false);
                 continue;
@@ -254,7 +303,7 @@ internal static class SspGraphQL
 
         if (result.Errors is { Count: > 0 })
         {
-            var messages = result.Errors.Select(e => e.Message ?? string.Empty).ToList();
+            var messages = result.Errors.Select(e => e?.Message ?? string.Empty).ToList();
             throw new SparkSspException(Operation, $"SSP GraphQL errors: {string.Join("; ", messages)}")
             {
                 GraphQLErrors = messages,
@@ -262,6 +311,47 @@ internal static class SspGraphQL
         }
 
         return result.Data ?? throw new SparkSspException(Operation, "The SSP returned no data.");
+    }
+
+    /// <summary>
+    /// Parse an ISO-8601 / RFC3339 / RFC3339Nano timestamp into UTC, tolerating 8- or 9-digit
+    /// fractional seconds (e.g. Go's <c>time.RFC3339Nano</c>) that <see cref="DateTimeOffset.TryParse(string?, IFormatProvider?, DateTimeStyles, out DateTimeOffset)"/>
+    /// otherwise rejects.
+    /// </summary>
+    internal static bool TryParseIso8601Utc(string? text, out DateTimeOffset result)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            result = default;
+            return false;
+        }
+
+        var normalized = NormalizeFractionalSeconds(text.Trim());
+        return DateTimeOffset.TryParse(
+            normalized,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out result);
+    }
+
+    private static string NormalizeFractionalSeconds(string input)
+    {
+        var dot = input.IndexOf('.', StringComparison.Ordinal);
+        if (dot < 0)
+        {
+            return input;
+        }
+
+        var end = dot + 1;
+        while (end < input.Length && char.IsAsciiDigit(input[end]))
+        {
+            end++;
+        }
+
+        var fracLen = end - (dot + 1);
+        return fracLen > 7
+            ? string.Concat(input.AsSpan(0, dot + 8), input.AsSpan(end))
+            : input;
     }
 
     private sealed record GraphQLRequest(

@@ -67,8 +67,15 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(loggerFactory);
 
         _options = options.Value;
+        if (_options.SigningOperators is null || _options.SigningOperators.Length == 0)
+        {
+            throw new Exceptions.SparkConfigurationException(
+                "operators.config", "At least one signing operator must be configured.");
+        }
+
         var validatedSspUrl = _options.ValidatedSspUrl();
         _ = _options.ValidatedExplorerBaseUrl();
+
         _httpClient = httpClient;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<SparkConnection>();
@@ -232,17 +239,22 @@ public sealed class SparkConnection : IDisposable, IAsyncDisposable
         _logger.LogInformation(LogEvents.ClientDisposing, "NSpark client disposing.");
         _lifetime.Cancel();
         _authenticator.ClearCache();
+        _sspAuthenticator.ClearCache();
         _pool.Dispose();
-        _lifetime.Dispose();
     }
 
     /// <inheritdoc />
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        // No asynchronous resources yet — both gRPC channels and HttpClient
-        // are managed by the IHttpClientFactory pipeline. This API exists so
-        // hosts that always-await disposal can do so cleanly.
-        Dispose();
-        return ValueTask.CompletedTask;
+        if (System.Threading.Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _logger.LogInformation(LogEvents.ClientDisposing, "NSpark client disposing asynchronously.");
+        await _lifetime.CancelAsync().ConfigureAwait(false);
+        _authenticator.ClearCache();
+        _sspAuthenticator.ClearCache();
+        await _pool.ShutdownAsync().ConfigureAwait(false);
     }
 }

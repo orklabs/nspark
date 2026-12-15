@@ -62,8 +62,8 @@ internal sealed record CoopExitSpeedData(
     [property: JsonPropertyName("l1_broadcast_fee")] CoopExitFeeValue L1BroadcastFee);
 
 internal sealed record CoopExitFeeValue(
-    [property: JsonPropertyName("original_value")] long OriginalValue,
-    [property: JsonPropertyName("original_unit")] string OriginalUnit);
+    [property: JsonPropertyName("original_value")] long? OriginalValue,
+    [property: JsonPropertyName("original_unit")] string? OriginalUnit);
 
 // request_coop_exit response chain
 internal sealed record RequestCoopExitResponse(
@@ -109,8 +109,8 @@ internal sealed record StaticDepositQuoteResponse(
     [property: JsonPropertyName("static_deposit_quote")] StaticDepositQuoteData StaticDepositQuote);
 
 internal sealed record StaticDepositQuoteData(
-    [property: JsonPropertyName("credit_amount_sats")] long CreditAmountSats,
-    [property: JsonPropertyName("signature")] string Signature);
+    [property: JsonPropertyName("credit_amount_sats")] long? CreditAmountSats,
+    [property: JsonPropertyName("signature")] string? Signature);
 
 // create_instant_static_deposit_quote response chain
 internal sealed record InstantStaticDepositQuoteResponse(
@@ -123,7 +123,7 @@ internal sealed record InstantStaticDepositQuoteOutput(
 internal sealed record InstantStaticDepositQuoteData(
     [property: JsonPropertyName("id")] string? Id,
     [property: JsonPropertyName("transaction_id")] string? TransactionId,
-    [property: JsonPropertyName("output_index")] long OutputIndex,
+    [property: JsonPropertyName("output_index")] long? OutputIndex,
     [property: JsonPropertyName("deposit_amount")] CoopExitFeeValue? DepositAmount,
     [property: JsonPropertyName("credit_amount")] CoopExitFeeValue? CreditAmount,
     [property: JsonPropertyName("quote_signature")] string? QuoteSignature);
@@ -131,7 +131,7 @@ internal sealed record InstantStaticDepositQuoteData(
 internal sealed record InstantStaticDepositPlanData(
     [property: JsonPropertyName("id")] string? Id,
     [property: JsonPropertyName("amount")] CoopExitFeeValue? Amount,
-    [property: JsonPropertyName("confirmations")] int Confirmations,
+    [property: JsonPropertyName("confirmations")] int? Confirmations,
     [property: JsonPropertyName("status")] string? Status,
     [property: JsonPropertyName("transfer_spark_id")] string? TransferSparkId);
 
@@ -157,7 +157,7 @@ internal sealed record LightningSendFeeEstimateData(
     [property: JsonPropertyName("fee_estimate")] LightningSendFeeEstimateValue FeeEstimate);
 
 internal sealed record LightningSendFeeEstimateValue(
-    [property: JsonPropertyName("original_value")] long OriginalValue,
+    [property: JsonPropertyName("original_value")] long? OriginalValue,
     [property: JsonPropertyName("original_unit")] string? OriginalUnit);
 
 // request_swap response chain
@@ -203,7 +203,7 @@ internal sealed record UserRequestData(
 }
 
 internal sealed record CurrencyAmountData(
-    [property: JsonPropertyName("original_value")] long OriginalValue,
+    [property: JsonPropertyName("original_value")] long? OriginalValue,
     [property: JsonPropertyName("original_unit")] string? OriginalUnit);
 
 // wallet webhooks
@@ -238,5 +238,5 @@ internal sealed record LeavesSwapFeeEstimateData(
     [property: JsonPropertyName("leaves_swap_fee_estimate_output_fee_estimate")] AliasedCurrencyAmount? Fee);
 
 internal sealed record AliasedCurrencyAmount(
-    [property: JsonPropertyName("currency_amount_original_value")] long OriginalValue,
+    [property: JsonPropertyName("currency_amount_original_value")] long? OriginalValue,
     [property: JsonPropertyName("currency_amount_original_unit")] string? OriginalUnit);

@@ -469,10 +469,15 @@ internal sealed class SparkAuthenticator
             },
             deadline: deadline).ConfigureAwait(false);
 
-        // Step 2: Sign the challenge.
-        var challengeBytes = challengeResponse.ProtectedChallenge.Challenge.ToByteArray();
+        // Step 2: Sign the challenge (bounded by the remaining authentication budget).
+        var challenge = challengeResponse.ProtectedChallenge?.Challenge
+            ?? throw new Exceptions.SparkAuthenticationException(
+                "operator.authenticate", $"Operator {soAddress} returned no authentication challenge.");
+        var challengeBytes = challenge.ToByteArray();
         var challengeHash = SHA256.HashData(challengeBytes);
-        var signature = await signer.SignWithIdentityKeyAsync(challengeHash).ConfigureAwait(false);
+        var remaining = deadline - DateTime.UtcNow;
+        using var signCts = new CancellationTokenSource(remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(1));
+        var signature = await signer.SignWithIdentityKeyAsync(challengeHash, signCts.Token).ConfigureAwait(false);
 
         // Step 3: Verify challenge and receive a session token.
         var verifyResponse = await authnClient.verify_challengeAsync(

@@ -191,14 +191,19 @@ public static class InstantStaticDepositService
         var plans = (output.Plans ?? [])
             .Select(p =>
             {
+                if (p is null)
+                {
+                    throw new SparkUntrustedResponseException(QuoteOperation, "The SSP returned a null fulfillment plan.");
+                }
+
                 var amount = Sats(p.Amount, "plan amount");
-                if (string.IsNullOrEmpty(p.Id) || p.Confirmations < 0 || amount > deposit)
+                if (string.IsNullOrEmpty(p.Id) || p.Confirmations is null or < 0 || amount > deposit)
                 {
                     throw new SparkUntrustedResponseException(
                         QuoteOperation, $"The SSP quoted a plan it cannot carry out: {amount} sats after {p.Confirmations} confirmations.");
                 }
 
-                return new InstantStaticDepositPlan(p.Id, amount, p.Confirmations, p.Status ?? string.Empty, string.IsNullOrEmpty(p.TransferSparkId) ? null : p.TransferSparkId);
+                return new InstantStaticDepositPlan(p.Id, amount, p.Confirmations.Value, p.Status ?? string.Empty, string.IsNullOrEmpty(p.TransferSparkId) ? null : p.TransferSparkId);
             })
             .ToList();
 
@@ -207,7 +212,7 @@ public static class InstantStaticDepositService
 
     private static long Sats(GraphQL.CoopExitFeeValue? amount, string what) =>
         amount is { OriginalUnit: Satoshi, OriginalValue: >= 0 } sats
-            ? sats.OriginalValue
+            ? sats.OriginalValue.Value
             : throw new SparkUntrustedResponseException(QuoteOperation, $"The SSP's {what} is not a count of sats.");
 
     private static bool IsHex(string value) => value.Length % 2 == 0 && value.All(Uri.IsHexDigit);

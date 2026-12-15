@@ -38,7 +38,12 @@ public static class ServiceCollectionExtensions
         // Ensure logging is available — hosts that already called AddLogging() are unaffected.
         services.AddLogging();
 
-        services.AddHttpClient(nameof(SparkConnection));
+        services.AddHttpClient(nameof(SparkConnection))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            })
+            .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
 
         services.TryAddSingleton(sp =>
         {
