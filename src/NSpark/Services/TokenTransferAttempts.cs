@@ -22,9 +22,12 @@ internal sealed class TokenTransferAttempts
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Attempt> _attempts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingAttempt> _inFlight = new(StringComparer.Ordinal);
 
     /// <summary>Keys, oldest first.</summary>
     private readonly LinkedList<string> _order = new();
+
+    private sealed record PendingAttempt(Request Request, Task<Attempt> Task);
 
     /// <summary>What a transfer asked for: a retry with the key must ask for the same.</summary>
     internal sealed record Request(byte[] TokenIdentifier, UInt128 Amount, byte[] ReceiverIdentityPublicKey)
@@ -55,17 +58,96 @@ internal sealed class TokenTransferAttempts
     {
         lock (_gate)
         {
-            if (!_attempts.ContainsKey(key))
+            RememberLocked(attempt, key);
+        }
+    }
+
+    /// <summary>
+    /// Atomically returns the remembered <see cref="Attempt"/> for <paramref name="key"/>, awaits
+    /// an in-flight build for the same <paramref name="request"/>, or starts <paramref name="build"/>
+    /// once on an isolated task so cancelling one caller stops only its own wait without cancelling
+    /// other callers sharing <paramref name="key"/>. A key reused for a different
+    /// <paramref name="request"/> is refused with <see cref="ArgumentException"/>.
+    /// </summary>
+    public async Task<Attempt> ResolveAsync(
+        string key,
+        Request request,
+        Func<Task<Attempt>> build,
+        CancellationToken ct)
+    {
+        Task<Attempt> sharedTask;
+        lock (_gate)
+        {
+            if (_attempts.TryGetValue(key, out var earlier))
             {
-                _order.AddLast(key);
+                if (!earlier.Request.Matches(request))
+                {
+                    throw new ArgumentException(
+                        $"Idempotency key {key} was used for a different token transfer.", nameof(key));
+                }
+
+                return earlier;
             }
 
-            _attempts[key] = attempt;
-            while (_order.Count > Capacity)
+            if (_inFlight.TryGetValue(key, out var pending))
             {
-                _attempts.Remove(_order.First!.Value);
-                _order.RemoveFirst();
+                if (!pending.Request.Matches(request))
+                {
+                    throw new ArgumentException(
+                        $"Idempotency key {key} was used for a different token transfer.", nameof(key));
+                }
+
+                sharedTask = pending.Task;
             }
+            else
+            {
+                ct.ThrowIfCancellationRequested();
+                sharedTask = RunBuildAndRememberAsync(key, build);
+                _inFlight[key] = new PendingAttempt(request, sharedTask);
+            }
+        }
+
+        return await sharedTask.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<Attempt> RunBuildAndRememberAsync(string key, Func<Task<Attempt>> build)
+    {
+        // Yield so _inFlight[key] is always published under _gate before the cleanup finally runs.
+        await Task.Yield();
+        try
+        {
+            var attempt = await build().ConfigureAwait(false);
+            lock (_gate)
+            {
+                RememberLocked(attempt, key);
+                _inFlight.Remove(key);
+            }
+
+            return attempt;
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                _inFlight.Remove(key);
+            }
+
+            throw;
+        }
+    }
+
+    private void RememberLocked(Attempt attempt, string key)
+    {
+        if (!_attempts.ContainsKey(key))
+        {
+            _order.AddLast(key);
+        }
+
+        _attempts[key] = attempt;
+        while (_order.Count > Capacity)
+        {
+            _attempts.Remove(_order.First!.Value);
+            _order.RemoveFirst();
         }
     }
 }

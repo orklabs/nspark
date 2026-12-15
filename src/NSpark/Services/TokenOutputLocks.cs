@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using NSpark.Exceptions;
 using NSpark.Proto.Token;
 
@@ -66,11 +67,12 @@ internal sealed class TokenOutputLocks
             catch (SparkConfigurationException ex) when (outputs.Count(o => IsAvailable(o) && _lockedAt.ContainsKey(Key(o))) is var held and > 0)
             {
                 // Short only because of the locks: say so, or the caller reads a balance it does have as missing.
+                var expirySeconds = Expiry.TotalSeconds.ToString("0", CultureInfo.InvariantCulture);
                 throw new SparkConfigurationException(
                     ex.Operation,
-                    $"{ex.Message} Another {held} output(s) were picked by a send from this wallet in the last {Expiry.TotalSeconds:0} s "
+                    $"{ex.Message} Another {held} output(s) were picked by a send from this wallet in the last {expirySeconds} s "
                     + "that failed or has not finished. The operators may still hold that send's transaction, so they are not picked "
-                    + $"again until {Expiry.TotalSeconds:0} s after it, unless it completes.",
+                    + $"again until {expirySeconds} s after it, unless it completes.",
                     ex);
             }
 
@@ -80,6 +82,27 @@ internal sealed class TokenOutputLocks
             }
 
             return selected;
+        }
+    }
+
+    /// <summary>
+    /// Releases locks for <paramref name="outputs"/> when a non-idempotent send failed or was
+    /// cancelled <em>before</em> <c>broadcast_transaction</c> was dispatched. Never call this once
+    /// the broadcast RPC has been sent.
+    /// </summary>
+    public void Release(IReadOnlyList<OutputWithPreviousTransactionData> outputs)
+    {
+        if (outputs.Count == 0)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            foreach (var output in outputs)
+            {
+                _lockedAt.Remove(Key(output));
+            }
         }
     }
 

@@ -72,7 +72,7 @@ public static class TokenService
             return Array.Empty<TokenBalance>();
         }
 
-        // Aggregate by raw token identifier.
+        // Aggregate by raw token identifier (overflow-checked).
         var byToken = new Dictionary<ByteString, (UInt128 Owned, UInt128 Available)>();
         foreach (var entry in outputs)
         {
@@ -81,11 +81,19 @@ public static class TokenService
             var amount = DecodeUInt128(output.TokenAmount);
 
             byToken.TryGetValue(id, out var existing);
-            existing.Owned += amount;
-            if (TokenOutputLocks.IsAvailable(entry))
+            try
             {
-                existing.Available += amount;
+                existing.Owned = checked(existing.Owned + amount);
+                if (TokenOutputLocks.IsAvailable(entry))
+                {
+                    existing.Available = checked(existing.Available + amount);
+                }
             }
+            catch (OverflowException ex)
+            {
+                throw new SparkUntrustedResponseException("token.balances", "Token output amounts overflow UInt128.", ex);
+            }
+
             byToken[id] = existing;
         }
 
@@ -205,23 +213,19 @@ public static class TokenService
         var request = new TokenTransferAttempts.Request(rawTokenId, amount, receiver);
 
         TokenTransferAttempts.Attempt attempt;
-        if (idempotencyKey is not null && wallet.TokenTransferAttempts.Get(idempotencyKey) is { } earlier)
+        if (idempotencyKey is not null)
         {
-            if (!earlier.Request.Matches(request))
-            {
-                throw new ArgumentException(
-                    $"Idempotency key {idempotencyKey} was used for a different token transfer.", nameof(idempotencyKey));
-            }
-
-            attempt = earlier;
+            // Shared build runs isolated from individual caller cancellation so cancelling one
+            // waiter never cancels another caller coalesced on the same idempotency key.
+            attempt = await wallet.TokenTransferAttempts.ResolveAsync(
+                idempotencyKey,
+                request,
+                () => NewTokenTransferAsync(wallet, request, bech32mTokenIdentifier, strategy, CancellationToken.None),
+                ct).ConfigureAwait(false);
         }
         else
         {
             attempt = await NewTokenTransferAsync(wallet, request, bech32mTokenIdentifier, strategy, ct).ConfigureAwait(false);
-            if (idempotencyKey is not null)
-            {
-                wallet.TokenTransferAttempts.Remember(attempt, idempotencyKey);
-            }
         }
 
         var (hash, _) = await SendTokenTransactionAsync(
@@ -246,10 +250,20 @@ public static class TokenService
         }
 
         // Only available outputs no other send from this wallet has picked (see TokenOutputLocks).
-        var selected = wallet.TokenOutputLocks.Acquire(outputs, spendable => SelectTokenOutputs(spendable, request.Amount, strategy));
-        var receiverOutput = new TokenOutputSpec(request.ReceiverIdentityPublicKey, request.TokenIdentifier, request.Amount);
-        var draft = TransferDraft(wallet, selected, TransferOutputs(selected, [receiverOutput], wallet.IdentityPublicKey));
-        return new TokenTransferAttempts.Attempt(request, draft, selected);
+        ct.ThrowIfCancellationRequested();
+        var selected = wallet.TokenOutputLocks.Acquire(
+            outputs, spendable => SelectTokenOutputs(spendable, request.Amount, strategy, bech32mTokenIdentifier));
+        try
+        {
+            var receiverOutput = new TokenOutputSpec(request.ReceiverIdentityPublicKey, request.TokenIdentifier, request.Amount);
+            var draft = TransferDraft(wallet, selected, TransferOutputs(selected, [receiverOutput], wallet.IdentityPublicKey));
+            return new TokenTransferAttempts.Attempt(request, draft, selected);
+        }
+        catch
+        {
+            wallet.TokenOutputLocks.Release(selected);
+            throw;
+        }
     }
 
     /// <summary>
@@ -280,13 +294,23 @@ public static class TokenService
                 $"Insufficient token balance for {bech32mTokenIdentifier}: need {total}, have 0.");
         }
 
+        ct.ThrowIfCancellationRequested();
         var selected = wallet.TokenOutputLocks.Acquire(
-            outputs, spendable => SelectTokenOutputs(spendable, total, TokenSelectionStrategy.SmallFirst));
-        var specs = receivers.Select(r => new TokenOutputSpec(r.Receiver, rawTokenIdentifier, r.Amount)).ToList();
-        var draft = TransferDraft(wallet, selected, TransferOutputs(selected, specs, wallet.IdentityPublicKey));
-        foreach (var invoice in invoices.Order(StringComparer.Ordinal))
+            outputs, spendable => SelectTokenOutputs(spendable, total, TokenSelectionStrategy.SmallFirst, bech32mTokenIdentifier));
+        PartialTokenTransaction draft;
+        try
         {
-            draft.TokenTransactionMetadata.InvoiceAttachments.Add(new InvoiceAttachment { SparkInvoice = invoice });
+            var specs = receivers.Select(r => new TokenOutputSpec(r.Receiver, rawTokenIdentifier, r.Amount)).ToList();
+            draft = TransferDraft(wallet, selected, TransferOutputs(selected, specs, wallet.IdentityPublicKey));
+            foreach (var invoice in invoices.Order(StringComparer.Ordinal))
+            {
+                draft.TokenTransactionMetadata.InvoiceAttachments.Add(new InvoiceAttachment { SparkInvoice = invoice });
+            }
+        }
+        catch
+        {
+            wallet.TokenOutputLocks.Release(selected);
+            throw;
         }
 
         var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
@@ -364,6 +388,7 @@ public static class TokenService
 
         // Every token is picked in one acquisition, so a token the wallet holds too little of
         // leaves no other token's outputs locked.
+        ct.ThrowIfCancellationRequested();
         var selected = wallet.TokenOutputLocks.Acquire(available, spendable =>
         {
             var picked = new List<OutputWithPreviousTransactionData>();
@@ -371,7 +396,8 @@ public static class TokenService
             {
                 try
                 {
-                    picked.AddRange(SelectTokenOutputs(spendable.Where(o => o.Output.TokenIdentifier == token).ToList(), totals[token], strategy));
+                    picked.AddRange(SelectTokenOutputs(
+                        spendable.Where(o => o.Output.TokenIdentifier == token).ToList(), totals[token], strategy, names[token]));
                 }
                 catch (SparkConfigurationException ex)
                 {
@@ -386,7 +412,17 @@ public static class TokenService
                     $"The payments would spend {picked.Count} outputs, more than the {MaxTokenOutputsPerTx} one transaction may spend.");
         });
 
-        var draft = TransferDraft(wallet, selected, TransferOutputs(selected, specs, wallet.IdentityPublicKey));
+        PartialTokenTransaction draft;
+        try
+        {
+            draft = TransferDraft(wallet, selected, TransferOutputs(selected, specs, wallet.IdentityPublicKey));
+        }
+        catch
+        {
+            wallet.TokenOutputLocks.Release(selected);
+            throw;
+        }
+
         var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
         return new TokenTransferResult(hash);
     }
@@ -425,7 +461,7 @@ public static class TokenService
                     break;
                 }
 
-                picked.AddRange(token.OrderBy(o => DecodeUInt128(o.Output.TokenAmount)).Take(room));
+                picked.AddRange(OrderTokenOutputsAscending(token).Take(room));
             }
 
             return picked;
@@ -435,14 +471,25 @@ public static class TokenService
             return null;
         }
 
-        var consolidated = selected
-            .GroupBy(o => o.Output.TokenIdentifier)
-            .Select(g => new TokenOutputSpec(
-                wallet.IdentityPublicKey,
-                g.Key.ToByteArray(),
-                g.Aggregate(UInt128.Zero, (sum, o) => checked(sum + DecodeUInt128(o.Output.TokenAmount)))))
-            .ToList();
-        var draft = TransferDraft(wallet, selected, consolidated);
+        List<TokenOutputSpec> consolidated;
+        PartialTokenTransaction draft;
+        try
+        {
+            consolidated = selected
+                .GroupBy(o => o.Output.TokenIdentifier)
+                .Select(g => new TokenOutputSpec(
+                    wallet.IdentityPublicKey,
+                    g.Key.ToByteArray(),
+                    g.Aggregate(UInt128.Zero, (sum, o) => checked(sum + DecodeUInt128(o.Output.TokenAmount)))))
+                .ToList();
+            draft = TransferDraft(wallet, selected, consolidated);
+        }
+        catch
+        {
+            wallet.TokenOutputLocks.Release(selected);
+            throw;
+        }
+
         var (hash, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
         return new TokenOutputConsolidation(
             hash,
@@ -596,9 +643,20 @@ public static class TokenService
                 $"Insufficient token balance for {bech32mTokenIdentifier}: need {amount}, have 0.");
         }
 
-        var selected = wallet.TokenOutputLocks.Acquire(outputs, spendable => SelectTokenOutputs(spendable, amount, strategy));
-        var burn = new TokenOutputSpec(burnPubKey, rawTokenId, amount);
-        var draft = TransferDraft(wallet, selected, TransferOutputs(selected, [burn], wallet.IdentityPublicKey));
+        ct.ThrowIfCancellationRequested();
+        var selected = wallet.TokenOutputLocks.Acquire(
+            outputs, spendable => SelectTokenOutputs(spendable, amount, strategy, bech32mTokenIdentifier));
+        PartialTokenTransaction draft;
+        try
+        {
+            var burn = new TokenOutputSpec(burnPubKey, rawTokenId, amount);
+            draft = TransferDraft(wallet, selected, TransferOutputs(selected, [burn], wallet.IdentityPublicKey));
+        }
+        catch
+        {
+            wallet.TokenOutputLocks.Release(selected);
+            throw;
+        }
 
         var (hashHex, _) = await SendTokenTransactionAsync(wallet, draft, selected, idempotencyKey: null, ct).ConfigureAwait(false);
         return new TokenTransferResult(hashHex);
@@ -613,27 +671,37 @@ public static class TokenService
     internal static List<OutputWithPreviousTransactionData> SelectTokenOutputs(
         IReadOnlyList<OutputWithPreviousTransactionData> outputs,
         UInt128 amount,
-        TokenSelectionStrategy strategy)
+        TokenSelectionStrategy strategy,
+        string? tokenIdentifier = null)
     {
         if (amount == UInt128.Zero)
         {
             throw new SparkConfigurationException("token.select", "Token amount must be greater than 0.");
         }
 
+        var tokenLabel = string.IsNullOrEmpty(tokenIdentifier) ? string.Empty : $" for {tokenIdentifier}";
         UInt128 totalAvailable = UInt128.Zero;
         foreach (var o in outputs)
         {
-            totalAvailable += DecodeUInt128(o.Output.TokenAmount);
+            try
+            {
+                totalAvailable = checked(totalAvailable + DecodeUInt128(o.Output.TokenAmount));
+            }
+            catch (OverflowException ex)
+            {
+                throw new SparkUntrustedResponseException("token.select", "Token output amounts overflow UInt128.", ex);
+            }
         }
+
         if (totalAvailable < amount)
         {
             throw new SparkConfigurationException(
                 "token.select",
-                $"Insufficient token balance: need {amount}, have {totalAvailable}.");
+                $"Insufficient token balance{tokenLabel}: need {amount}, have {totalAvailable}.");
         }
 
-        // Exact-match short-circuit (any strategy).
-        var exact = outputs.FirstOrDefault(o => DecodeUInt128(o.Output.TokenAmount) == amount);
+        // Exact-match short-circuit (any strategy), deterministically ordered.
+        var exact = OrderTokenOutputsAscending(outputs).FirstOrDefault(o => DecodeUInt128(o.Output.TokenAmount) == amount);
         if (exact is not null)
         {
             return [exact];
@@ -641,61 +709,58 @@ public static class TokenService
 
         if (strategy == TokenSelectionStrategy.SmallFirst)
         {
-            var sorted = outputs.OrderBy(o => DecodeUInt128(o.Output.TokenAmount)).ToList();
+            var sorted = OrderTokenOutputsAscending(outputs).ToList();
             UInt128 sum = UInt128.Zero;
             int count = 0;
             foreach (var o in sorted)
             {
-                sum += DecodeUInt128(o.Output.TokenAmount);
+                sum = checked(sum + DecodeUInt128(o.Output.TokenAmount));
                 count++;
                 if (sum >= amount)
                 {
                     return sorted.Take(count).ToList();
                 }
+
                 if (count >= MaxTokenOutputsPerTx)
                 {
                     break;
                 }
             }
 
-            // Cap reached but still short — try swapping smallest for largest remaining.
-            var taken = sorted.Take(Math.Min(count, MaxTokenOutputsPerTx)).ToList();
-            var remaining = sorted.Skip(Math.Min(count, MaxTokenOutputsPerTx)).Reverse().ToList();
-            UInt128 smallSum = UInt128.Zero;
-            foreach (var o in taken)
+            // Cap reached but still short — replace the smallest taken outputs in order with the
+            // largest remaining outputs, never evicting an already-swapped large output even when
+            // outputs.Count > 2 * MaxTokenOutputsPerTx.
+            var cap = Math.Min(count, MaxTokenOutputsPerTx);
+            var taken = sorted.Take(cap).ToList();
+            var remaining = sorted.Skip(cap).Reverse().ToList();
+            UInt128 smallSum = sum;
+            var swapLimit = Math.Min(taken.Count, remaining.Count);
+            for (var i = 0; i < swapLimit && smallSum < amount; i++)
             {
-                smallSum += DecodeUInt128(o.Output.TokenAmount);
-            }
-
-            foreach (var large in remaining)
-            {
-                if (smallSum >= amount)
-                {
-                    break;
-                }
-                if (taken.Count == 0)
+                var smallestValue = DecodeUInt128(taken[i].Output.TokenAmount);
+                var largeValue = DecodeUInt128(remaining[i].Output.TokenAmount);
+                if (largeValue <= smallestValue)
                 {
                     break;
                 }
 
-                var smallest = taken[0];
-                taken.RemoveAt(0);
-                smallSum = smallSum - DecodeUInt128(smallest.Output.TokenAmount) + DecodeUInt128(large.Output.TokenAmount);
-                taken.Add(large);
+                smallSum = checked(smallSum - smallestValue + largeValue);
+                taken[i] = remaining[i];
             }
 
             if (smallSum < amount)
             {
                 throw new SparkConfigurationException(
                     "token.select",
-                    $"Insufficient token balance after selection cap: need {amount}, have {smallSum}.");
+                    $"Insufficient token balance{tokenLabel} after selection cap: need {amount}, have {smallSum}.");
             }
+
             return taken;
         }
         else
         {
-            // LargeFirst: greedy largest-to-smallest.
-            var sorted = outputs.OrderByDescending(o => DecodeUInt128(o.Output.TokenAmount)).ToList();
+            // LargeFirst: greedy largest-to-smallest with deterministic tie-breaking.
+            var sorted = OrderTokenOutputsDescending(outputs).ToList();
             var selected = new List<OutputWithPreviousTransactionData>();
             UInt128 remaining = amount;
             foreach (var o in sorted)
@@ -704,23 +769,47 @@ public static class TokenService
                 {
                     break;
                 }
+
                 if (selected.Count >= MaxTokenOutputsPerTx)
                 {
                     break;
                 }
+
                 selected.Add(o);
                 var v = DecodeUInt128(o.Output.TokenAmount);
                 remaining = v >= remaining ? UInt128.Zero : (remaining - v);
             }
+
             if (remaining != UInt128.Zero)
             {
                 throw new SparkConfigurationException(
                     "token.select",
-                    $"Insufficient token balance: need {amount}, have {amount - remaining}.");
+                    $"Insufficient token balance{tokenLabel}: need {amount}, have {amount - remaining}.");
             }
+
             return selected;
         }
     }
+
+    private static IOrderedEnumerable<OutputWithPreviousTransactionData> OrderTokenOutputsAscending(
+        IEnumerable<OutputWithPreviousTransactionData> outputs) =>
+        outputs
+            .OrderBy(o => DecodeUInt128(o.Output.TokenAmount))
+            .ThenBy(o => Convert.ToHexString(o.PreviousTransactionHash.Span), StringComparer.Ordinal)
+            .ThenBy(o => o.PreviousTransactionVout);
+
+    private static IOrderedEnumerable<OutputWithPreviousTransactionData> OrderTokenOutputsDescending(
+        IEnumerable<OutputWithPreviousTransactionData> outputs) =>
+        outputs
+            .OrderByDescending(o => DecodeUInt128(o.Output.TokenAmount))
+            .ThenBy(o => Convert.ToHexString(o.PreviousTransactionHash.Span), StringComparer.Ordinal)
+            .ThenBy(o => o.PreviousTransactionVout);
+
+    private static IOrderedEnumerable<OutputWithPreviousTransactionData> OrderSpentOutputs(
+        IEnumerable<OutputWithPreviousTransactionData> spent) =>
+        spent
+            .OrderBy(o => o.PreviousTransactionVout)
+            .ThenBy(o => Convert.ToHexString(o.PreviousTransactionHash.Span), StringComparer.Ordinal);
 
     // ───────────────────────────────── Building ─────────────────────────────────
 
@@ -742,12 +831,19 @@ public static class TokenService
         foreach (var output in spent)
         {
             var token = output.Output.TokenIdentifier;
-            if (!change.ContainsKey(token))
+            if (!change.TryGetValue(token, out var current))
             {
                 order.Add(token);
-                change[token] = UInt128.Zero;
+                current = UInt128.Zero;
             }
-            change[token] += DecodeUInt128(output.Output.TokenAmount);
+            try
+            {
+                change[token] = checked(current + DecodeUInt128(output.Output.TokenAmount));
+            }
+            catch (OverflowException ex)
+            {
+                throw new SparkUntrustedResponseException("token.transfer", "Spent token output amounts overflow UInt128.", ex);
+            }
         }
 
         foreach (var receiver in receivers)
@@ -778,7 +874,7 @@ public static class TokenService
         IReadOnlyList<TokenOutputSpec> outputs)
     {
         var input = new TokenTransferInput();
-        foreach (var output in spent.OrderBy(o => o.PreviousTransactionVout))
+        foreach (var output in OrderSpentOutputs(spent))
         {
             input.OutputsToSpend.Add(new TokenOutputToSpend
             {
@@ -860,11 +956,10 @@ public static class TokenService
         string? idempotencyKey,
         CancellationToken ct)
     {
-        var owners = spentOutputs
-            .OrderBy(o => o.PreviousTransactionVout)
+        var owners = OrderSpentOutputs(spentOutputs)
             .Select(o => o.Output.OwnerPublicKey.ToByteArray())
             .ToList();
-        return await BroadcastTokenTransactionV3Async(wallet, draft, owners, idempotencyKey, ct).ConfigureAwait(false);
+        return await BroadcastTokenTransactionV3Async(wallet, draft, spentOutputs, owners, idempotencyKey, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -876,26 +971,50 @@ public static class TokenService
     private static async Task<(string TransactionHashHex, byte[]? TokenIdentifier)> BroadcastTokenTransactionV3Async(
         SparkWallet wallet,
         PartialTokenTransaction partial,
+        IReadOnlyList<OutputWithPreviousTransactionData> spentOutputs,
         IReadOnlyList<byte[]> spentOutputOwners,
         string? idempotencyKey,
         CancellationToken ct)
     {
-        var client = wallet.GetTokenClient(wallet.CoordinatorAddress);
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-        if (idempotencyKey is { Length: > 0 })
+        // Release acquired locks only if cancellation or error occurs *before* the broadcast RPC is
+        // dispatched (and when no idempotency cache entry holds the draft for retry). Once the RPC
+        // goes out, the 30 s lock must stay so an in-flight transaction is never double-spent.
+        var canReleaseBeforeRpc = idempotencyKey is null && spentOutputs.Count > 0;
+        var rpcDispatched = false;
+        BroadcastTransactionResponse response;
+        try
         {
-            headers.Add(RenewalService.IdempotencyKeyHeader, idempotencyKey);
+            ct.ThrowIfCancellationRequested();
+            var client = wallet.GetTokenClient(wallet.CoordinatorAddress);
+            var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+            if (idempotencyKey is { Length: > 0 })
+            {
+                headers.Add(RenewalService.IdempotencyKeyHeader, idempotencyKey);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            var request = new BroadcastTransactionRequest
+            {
+                IdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
+                PartialTokenTransaction = partial,
+            };
+            request.TokenTransactionOwnerSignatures.AddRange(
+                await OwnerSignaturesV3Async(wallet, partial, ProtoHash.Hash(partial), spentOutputOwners, ct).ConfigureAwait(false));
+
+            ct.ThrowIfCancellationRequested();
+            rpcDispatched = true;
+            response = await client.broadcast_transactionAsync(request, headers, cancellationToken: ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (canReleaseBeforeRpc && !rpcDispatched)
+            {
+                wallet.TokenOutputLocks.Release(spentOutputs);
+            }
+
+            throw;
         }
 
-        var request = new BroadcastTransactionRequest
-        {
-            IdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
-            PartialTokenTransaction = partial,
-        };
-        request.TokenTransactionOwnerSignatures.AddRange(
-            await OwnerSignaturesV3Async(wallet, partial, ProtoHash.Hash(partial), spentOutputOwners, ct).ConfigureAwait(false));
-
-        var response = await client.broadcast_transactionAsync(request, headers, cancellationToken: ct).ConfigureAwait(false);
         var final = response.FinalTokenTransaction
             ?? throw new SparkUntrustedResponseException("token.broadcast", "Missing final token transaction in the broadcast response.");
         TokenTransactionValidator.ValidateV3(final, partial);
@@ -1028,10 +1147,11 @@ public static class TokenService
         var client = reader.TokenCoordinator();
         var network = reader.Options.ProtoNetwork();
 
+        const int maxPages = 1_000;
         var all = new List<OutputWithPreviousTransactionData>();
         var seenCursors = new HashSet<string>(StringComparer.Ordinal);
         string? cursor = null;
-        while (true)
+        for (var page = 0; page < maxPages; page++)
         {
             var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
             var request = new QueryTokenOutputsRequest
@@ -1073,6 +1193,9 @@ public static class TokenService
 
             cursor = next;
         }
+
+        throw new SparkUntrustedResponseException(
+            "token.outputs", $"The coordinator exceeded the maximum of {maxPages} token output pages.");
     }
 
     /// <summary>
