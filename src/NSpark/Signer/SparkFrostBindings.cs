@@ -814,7 +814,7 @@ static class _UniFFILib {
         }
 
     [DllImport("spark_frost", CallingConvention = CallingConvention.Cdecl)]
-    public static extern RustBuffer uniffi_spark_frost_fn_func_aggregate_frost(RustBuffer @msg,RustBuffer @statechainCommitments,RustBuffer @selfCommitment,RustBuffer @statechainSignatures,RustBuffer @selfSignature,RustBuffer @statechainPublicKeys,RustBuffer @selfPublicKey,RustBuffer @verifyingKey,RustBuffer @adaptorPublicKey,ref UniffiRustCallStatus _uniffi_out_err
+    public static extern RustBuffer uniffi_spark_frost_fn_func_aggregate_frost(RustBuffer @msg,RustBuffer @statechainCommitments,RustBuffer @selfCommitment,RustBuffer @statechainSignatures,RustBuffer @selfSignature,RustBuffer @statechainPublicKeys,RustBuffer @selfPublicKey,RustBuffer @verifyingKey,RustBuffer @adaptorPublicKey,sbyte @adaptorV2,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     [DllImport("spark_frost", CallingConvention = CallingConvention.Cdecl)]
@@ -922,7 +922,7 @@ static class _UniFFILib {
     );
 
     [DllImport("spark_frost", CallingConvention = CallingConvention.Cdecl)]
-    public static extern RustBuffer uniffi_spark_frost_fn_func_sign_frost(RustBuffer @msg,RustBuffer @keyPackage,RustBuffer @nonce,RustBuffer @selfCommitment,RustBuffer @statechainCommitments,RustBuffer @adaptorPublicKey,ref UniffiRustCallStatus _uniffi_out_err
+    public static extern RustBuffer uniffi_spark_frost_fn_func_sign_frost(RustBuffer @msg,RustBuffer @keyPackage,RustBuffer @nonce,RustBuffer @selfCommitment,RustBuffer @statechainCommitments,RustBuffer @adaptorPublicKey,sbyte @adaptorV2,ref UniffiRustCallStatus _uniffi_out_err
     );
 
     [DllImport("spark_frost", CallingConvention = CallingConvention.Cdecl)]
@@ -1325,8 +1325,8 @@ static class _UniFFILib {
     static void uniffiCheckApiChecksums() {
         {
             var checksum = _UniFFILib.uniffi_spark_frost_checksum_func_aggregate_frost();
-            if (checksum != 50841) {
-                throw new UniffiContractChecksumException($"uniffi.spark_frost: uniffi bindings expected function `uniffi_spark_frost_checksum_func_aggregate_frost` checksum `50841`, library returned `{checksum}`");
+            if (checksum != 46603) {
+                throw new UniffiContractChecksumException($"uniffi.spark_frost: uniffi bindings expected function `uniffi_spark_frost_checksum_func_aggregate_frost` checksum `46603`, library returned `{checksum}`");
             }
         }
         {
@@ -1487,8 +1487,8 @@ static class _UniFFILib {
         }
         {
             var checksum = _UniFFILib.uniffi_spark_frost_checksum_func_sign_frost();
-            if (checksum != 4845) {
-                throw new UniffiContractChecksumException($"uniffi.spark_frost: uniffi bindings expected function `uniffi_spark_frost_checksum_func_sign_frost` checksum `4845`, library returned `{checksum}`");
+            if (checksum != 49653) {
+                throw new UniffiContractChecksumException($"uniffi.spark_frost: uniffi bindings expected function `uniffi_spark_frost_checksum_func_sign_frost` checksum `49653`, library returned `{checksum}`");
             }
         }
         {
@@ -2616,10 +2616,10 @@ class FfiConverterDictionaryStringTypeSigningCommitment: FfiConverterRustBuffer<
 #pragma warning restore 8625
 internal static class SparkFrostMethods {
     /// <exception cref="Exception"></exception>
-    public static byte[] AggregateFrost(byte[] @msg, Dictionary<string, SigningCommitment> @statechainCommitments, SigningCommitment @selfCommitment, Dictionary<string, byte[]> @statechainSignatures, byte[] @selfSignature, Dictionary<string, byte[]> @statechainPublicKeys, byte[] @selfPublicKey, byte[] @verifyingKey, byte[]? @adaptorPublicKey) {
+    public static byte[] AggregateFrost(byte[] @msg, Dictionary<string, SigningCommitment> @statechainCommitments, SigningCommitment @selfCommitment, Dictionary<string, byte[]> @statechainSignatures, byte[] @selfSignature, Dictionary<string, byte[]> @statechainPublicKeys, byte[] @selfPublicKey, byte[] @verifyingKey, byte[]? @adaptorPublicKey, bool @adaptorV2 = false) {
         return FfiConverterByteArray.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_spark_frost_fn_func_aggregate_frost(FfiConverterByteArray.INSTANCE.Lower(@msg), FfiConverterDictionaryStringTypeSigningCommitment.INSTANCE.Lower(@statechainCommitments), FfiConverterTypeSigningCommitment.INSTANCE.Lower(@selfCommitment), FfiConverterDictionaryStringByteArray.INSTANCE.Lower(@statechainSignatures), FfiConverterByteArray.INSTANCE.Lower(@selfSignature), FfiConverterDictionaryStringByteArray.INSTANCE.Lower(@statechainPublicKeys), FfiConverterByteArray.INSTANCE.Lower(@selfPublicKey), FfiConverterByteArray.INSTANCE.Lower(@verifyingKey), FfiConverterOptionalByteArray.INSTANCE.Lower(@adaptorPublicKey), ref _status)
+    _UniFFILib.uniffi_spark_frost_fn_func_aggregate_frost(FfiConverterByteArray.INSTANCE.Lower(@msg), FfiConverterDictionaryStringTypeSigningCommitment.INSTANCE.Lower(@statechainCommitments), FfiConverterTypeSigningCommitment.INSTANCE.Lower(@selfCommitment), FfiConverterDictionaryStringByteArray.INSTANCE.Lower(@statechainSignatures), FfiConverterByteArray.INSTANCE.Lower(@selfSignature), FfiConverterDictionaryStringByteArray.INSTANCE.Lower(@statechainPublicKeys), FfiConverterByteArray.INSTANCE.Lower(@selfPublicKey), FfiConverterByteArray.INSTANCE.Lower(@verifyingKey), FfiConverterOptionalByteArray.INSTANCE.Lower(@adaptorPublicKey), FfiConverterBoolean.INSTANCE.Lower(@adaptorV2), ref _status)
 ));
     }
 
@@ -2856,10 +2856,10 @@ internal static class SparkFrostMethods {
 
 
     /// <exception cref="Exception"></exception>
-    public static byte[] SignFrost(byte[] @msg, KeyPackage @keyPackage, SigningNonce @nonce, SigningCommitment @selfCommitment, Dictionary<string, SigningCommitment> @statechainCommitments, byte[]? @adaptorPublicKey) {
+    public static byte[] SignFrost(byte[] @msg, KeyPackage @keyPackage, SigningNonce @nonce, SigningCommitment @selfCommitment, Dictionary<string, SigningCommitment> @statechainCommitments, byte[]? @adaptorPublicKey, bool @adaptorV2 = false) {
         return FfiConverterByteArray.INSTANCE.Lift(
     _UniffiHelpers.RustCallWithError(FfiConverterTypeError.INSTANCE, (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.uniffi_spark_frost_fn_func_sign_frost(FfiConverterByteArray.INSTANCE.Lower(@msg), FfiConverterTypeKeyPackage.INSTANCE.Lower(@keyPackage), FfiConverterTypeSigningNonce.INSTANCE.Lower(@nonce), FfiConverterTypeSigningCommitment.INSTANCE.Lower(@selfCommitment), FfiConverterDictionaryStringTypeSigningCommitment.INSTANCE.Lower(@statechainCommitments), FfiConverterOptionalByteArray.INSTANCE.Lower(@adaptorPublicKey), ref _status)
+    _UniFFILib.uniffi_spark_frost_fn_func_sign_frost(FfiConverterByteArray.INSTANCE.Lower(@msg), FfiConverterTypeKeyPackage.INSTANCE.Lower(@keyPackage), FfiConverterTypeSigningNonce.INSTANCE.Lower(@nonce), FfiConverterTypeSigningCommitment.INSTANCE.Lower(@selfCommitment), FfiConverterDictionaryStringTypeSigningCommitment.INSTANCE.Lower(@statechainCommitments), FfiConverterOptionalByteArray.INSTANCE.Lower(@adaptorPublicKey), FfiConverterBoolean.INSTANCE.Lower(@adaptorV2), ref _status)
 ));
     }
 

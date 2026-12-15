@@ -35,6 +35,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Verify native library SHA-256 manifest
+        run: ( cd src/NSpark/runtimes && sha256sum -c SHA256SUMS.txt )
+
       - name: Restore
         run: dotnet restore
 

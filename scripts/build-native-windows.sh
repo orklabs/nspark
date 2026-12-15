@@ -20,6 +20,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SPARK_REPO="${1:-}"
+SPARK_COMMIT="${SPARK_COMMIT:-467d3893d06d6d4c3c2d0c4ea83409ae9c6e9647}"
+PATCH_FILE="${REPO_ROOT}/scripts/patches/spark-frost-adaptor-v2.patch"
 KEEP_CLONE=true
 TARGETS=(x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
 
@@ -53,8 +55,13 @@ done
 if [[ -z "${SPARK_REPO}" ]]; then
     SPARK_REPO="$(mktemp -d -t spark-build-XXXXXX)"
     KEEP_CLONE=false
-    log "Cloning buildonspark/spark into ${SPARK_REPO} (shallow)..."
-    git clone --depth 1 https://github.com/buildonspark/spark.git "${SPARK_REPO}"
+    log "Cloning buildonspark/spark at pinned commit ${SPARK_COMMIT} into ${SPARK_REPO}..."
+    git init "${SPARK_REPO}"
+    git -C "${SPARK_REPO}" remote add origin https://github.com/buildonspark/spark.git
+    git -C "${SPARK_REPO}" config core.sparseCheckout true
+    git -C "${SPARK_REPO}" sparse-checkout set signer protos
+    git -C "${SPARK_REPO}" fetch --depth 1 --filter=blob:none origin "${SPARK_COMMIT}"
+    git -C "${SPARK_REPO}" checkout FETCH_HEAD
 else
     if [[ ! -d "${SPARK_REPO}/signer" ]]; then
         err "Expected ${SPARK_REPO}/signer to exist — this does not look like the buildonspark/spark repo."
@@ -63,15 +70,39 @@ else
     log "Using existing Spark checkout at ${SPARK_REPO}"
 fi
 
+if [[ -f "${PATCH_FILE}" ]]; then
+    if git -C "${SPARK_REPO}" apply --check "${PATCH_FILE}" 2>/dev/null; then
+        log "Applying $(basename "${PATCH_FILE}")..."
+        git -C "${SPARK_REPO}" apply "${PATCH_FILE}"
+    elif git -C "${SPARK_REPO}" apply --reverse --check "${PATCH_FILE}" 2>/dev/null; then
+        log "Patch $(basename "${PATCH_FILE}") already applied."
+    else
+        err "Patch ${PATCH_FILE} does not apply cleanly to ${SPARK_REPO}."
+        exit 1
+    fi
+fi
+
 SIGNER_DIR="${SPARK_REPO}/signer"
+if ! grep -q '"spark-frost-uniffi"' "${SIGNER_DIR}/Cargo.toml"; then
+    sed -i.bak 's/# *"spark-frost-uniffi"/"spark-frost-uniffi"/' "${SIGNER_DIR}/Cargo.toml" && rm -f "${SIGNER_DIR}/Cargo.toml.bak"
+fi
 
 # --- Build each target ------------------------------------------------------
+
+CARGO_HOME_RESOLVED="${CARGO_HOME:-$HOME/.cargo}"
+RUSTUP_HOME_RESOLVED="${RUSTUP_HOME:-$HOME/.rustup}"
+SPARK_DIR_REAL="$(cd "${SPARK_REPO}" && pwd -P)"
+REMAP_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME_RESOLVED}=/cargo --remap-path-prefix=${RUSTUP_HOME_RESOLVED}=/rustup --remap-path-prefix=${SPARK_DIR_REAL}=/build/spark --remap-path-prefix=${SPARK_REPO}=/build/spark --remap-path-prefix=${HOME}=/home/builder"
+REMAP_CFLAGS="-ffile-prefix-map=${CARGO_HOME_RESOLVED}=/cargo -ffile-prefix-map=${SPARK_DIR_REAL}=/build/spark -ffile-prefix-map=${SPARK_REPO}=/build/spark -ffile-prefix-map=${HOME}=/home/builder"
 
 for target in "${TARGETS[@]}"; do
     rid="$(target_to_rid "${target}")"
     log "Building spark-frost-uniffi for ${target} (-> ${rid})"
     (
         cd "${SIGNER_DIR}"
+        CARGO_INCREMENTAL=0 \
+        RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${REMAP_RUSTFLAGS}" \
+        CFLAGS="${CFLAGS:+${CFLAGS} }${REMAP_CFLAGS}" \
         cargo xwin build --release -p spark-frost-uniffi --target "${target}"
     )
 

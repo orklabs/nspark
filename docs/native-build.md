@@ -43,25 +43,24 @@ they break consumers on that platform.
 ## Source commit
 
 The shipped binaries are built from `buildonspark/spark` at
-[`51af50a`](https://github.com/buildonspark/spark/commit/51af50a09262769543c3f96713e89911ad924a1e)
-(2026-04-30). The exact commit was not recorded when they were built, but
-the binaries pin it down to a range that compiles the same library:
+[`467d3893`](https://github.com/buildonspark/spark/commit/467d3893d06d6d4c3c2d0c4ea83409ae9c6e9647)
+with the auditable in-tree patch
+[`scripts/patches/spark-frost-adaptor-v2.patch`](../scripts/patches/spark-frost-adaptor-v2.patch):
 
-- They export exactly the 34 functions of `spark-frost-uniffi/src/spark_frost.udl`
-  as it stands from `fb57545` (2026-02-18, which added the 4 VSS functions)
-  through `51af50a`; the UDL and `lib.rs` do not change in between.
-- Their panic paths embed the dependency revisions `signer/Cargo.lock` locks
-  over that range: frost at git revision `9aaf1b6`, `ecies` 0.2.10,
-  `bitcoin` 0.32.7, `k256` 0.13.4 and `secp256k1` 0.29.1. The next change
-  under `signer/`, `a841514` (2026-05-04), moves frost to `20585f1`.
-- The only `spark-frost` change in the range, `dfcf6aa` (2026-03-02), adds
-  operator-side signing functions the UniFFI crate never calls.
+- Pins `lightsparkdev/frost` to `0248c4be09f878cac5c284244da36ef3a185b001` (which
+  adds FROST adaptor signing v2, binding the adaptor public key into the FROST
+  binding factor and signature shares as `@buildonspark/spark-sdk@0.17.0` does).
+- Exposes `adaptor_v2: bool` (defaulting to `false`) on `sign_frost` and
+  `aggregate_frost` in `spark-frost` and `spark-frost-uniffi`.
+- Built with `CARGO_INCREMENTAL=0`, `--remap-path-prefix`, and
+  `-ffile-prefix-map` so no builder home directory or local checkout paths are
+  embedded in any shipped binary.
+- `ci.yml` and `release.yml` verify `src/NSpark/runtimes/SHA256SUMS.txt` against
+  every committed binary on every build and release.
 
-Rebuild from `51af50a`, the last commit of the range. `main` builds a
-different library (other dependency revisions and later signer changes),
-and the newer `spark-frost` code that later reference SDK releases ship
-(adaptor signatures v2, the fee-aware direct refund, the guarded HTLC
-script) is not public. The native build workflow defaults to this commit.
+The native build workflow `.github/workflows/native-build.yml` and
+`scripts/build-native-windows.sh` both pin `467d3893...` and apply
+`scripts/patches/spark-frost-adaptor-v2.patch` automatically.
 
 ## Prerequisites
 
@@ -76,11 +75,12 @@ script) is not public. The native build workflow defaults to this commit.
 
 ## Building the Native Library
 
-### 1. Clone the Spark repository
+### 1. Clone the Spark repository and apply the adaptor-v2 patch
 
 ```bash
 git clone https://github.com/buildonspark/spark.git /tmp/spark-build
-git -C /tmp/spark-build checkout 51af50a09262769543c3f96713e89911ad924a1e
+git -C /tmp/spark-build checkout 467d3893d06d6d4c3c2d0c4ea83409ae9c6e9647
+git -C /tmp/spark-build apply /path/to/nspark/scripts/patches/spark-frost-adaptor-v2.patch
 ```
 
 See [Source commit](#source-commit) for why this commit.
@@ -252,7 +252,7 @@ The generated file uses `namespace uniffi.spark_frost` and `internal` access mod
 
 | Component | Version | Why |
 |-----------|---------|-----|
-| Spark repo | `main` (shallow clone) | Source of spark-frost-uniffi crate |
+| Spark repo | `467d3893` + `spark-frost-adaptor-v2.patch` | Source of spark-frost-uniffi crate with adaptor v2 |
 | UniFFI (in Spark) | 0.28.3 | Defined in `spark-frost-uniffi/Cargo.toml` |
 | uniffi-bindgen-cs | v0.9.2+v0.28.3 | Must match the UniFFI version exactly |
 | Rust toolchain | 1.92.0 (per `rust-toolchain.toml`) | Pinned by the Spark repo |

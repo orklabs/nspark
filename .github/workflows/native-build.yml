@@ -17,18 +17,19 @@ on:
     inputs:
       spark_ref:
         # The commit the shipped binaries match (docs/native-build.md, "Source
-        # commit"). main builds a different library: change this only together
-        # with the bindings and the binaries.
+        # commit"), patched with scripts/patches/spark-frost-adaptor-v2.patch.
+        # main builds a different library: change this only together with the
+        # bindings, patch, and binaries.
         description: buildonspark/spark git ref to build (branch, tag, or SHA)
         required: false
-        default: 51af50a09262769543c3f96713e89911ad924a1e
+        default: 467d3893d06d6d4c3c2d0c4ea83409ae9c6e9647
 
 permissions:
   contents: read
 
 env:
   SPARK_REPO: buildonspark/spark
-  SPARK_REF: ${{ github.event.inputs.spark_ref || '51af50a09262769543c3f96713e89911ad924a1e' }}
+  SPARK_REF: ${{ github.event.inputs.spark_ref || '467d3893d06d6d4c3c2d0c4ea83409ae9c6e9647' }}
 
 jobs:
   build:
@@ -45,11 +46,33 @@ jobs:
           - { rid: win-x64,     os: windows-latest,  target: x86_64-pc-windows-msvc,    artifact: spark_frost.dll }
           - { rid: win-arm64,   os: windows-latest,  target: aarch64-pc-windows-msvc,   artifact: spark_frost.dll }
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout NSpark (for adaptor-v2 patch)
+        uses: actions/checkout@v7
+        with:
+          path: nspark
+
+      - name: Checkout buildonspark/spark
+        uses: actions/checkout@v7
         with:
           repository: ${{ env.SPARK_REPO }}
           ref: ${{ env.SPARK_REF }}
           path: spark
+
+      - name: Apply adaptor-v2 patch and enable spark-frost-uniffi
+        shell: bash
+        run: |
+          git -C spark apply "$PWD/nspark/scripts/patches/spark-frost-adaptor-v2.patch"
+          if ! grep -q '"spark-frost-uniffi"' spark/signer/Cargo.toml; then
+            python3 -c '
+          import pathlib
+          p = pathlib.Path("spark/signer/Cargo.toml")
+          p.write_text(p.read_text().replace("# \"spark-frost-uniffi\"", "\"spark-frost-uniffi\"", 1))
+          '
+          fi
+
+      - name: Install protoc (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
 
       - name: Setup Rust toolchain (pinned by spark/signer/rust-toolchain.toml)
         run: |
@@ -59,8 +82,16 @@ jobs:
         shell: bash
 
       - name: Build
-        run: cargo build --release -p spark-frost-uniffi --target ${{ matrix.target }}
+        shell: bash
         working-directory: spark/signer
+        run: |
+          CARGO_HOME_RESOLVED="${CARGO_HOME:-$HOME/.cargo}"
+          RUSTUP_HOME_RESOLVED="${RUSTUP_HOME:-$HOME/.rustup}"
+          SPARK_DIR_REAL="$(cd .. && pwd -P)"
+          export CARGO_INCREMENTAL=0
+          export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME_RESOLVED}=/cargo --remap-path-prefix=${RUSTUP_HOME_RESOLVED}=/rustup --remap-path-prefix=${SPARK_DIR_REAL}=/build/spark --remap-path-prefix=${HOME}=/home/builder"
+          export CFLAGS="-ffile-prefix-map=${CARGO_HOME_RESOLVED}=/cargo -ffile-prefix-map=${SPARK_DIR_REAL}=/build/spark -ffile-prefix-map=${HOME}=/home/builder"
+          cargo build --release -p spark-frost-uniffi --target ${{ matrix.target }}
 
       - name: Strip (Linux)
         if: runner.os == 'Linux'

@@ -42,6 +42,10 @@ jobs:
             9.0.x
             10.0.x
 
+      - name: Verify native library SHA-256 manifest
+        if: matrix.os == 'ubuntu-latest' && matrix.tfm == 'net10.0'
+        run: ( cd src/NSpark/runtimes && sha256sum -c SHA256SUMS.txt )
+
       - name: Restore
         run: dotnet restore
 
