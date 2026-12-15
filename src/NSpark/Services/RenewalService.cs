@@ -74,12 +74,19 @@ public static class RenewalService
     /// timelock is below 100 are reported without a round trip: the coordinator will not renew
     /// them, and only a unilateral exit can recover them.
     /// </remarks>
-    public static async Task<SparkLeafRenewal> RenewExhaustedLeavesAsync(
+    public static Task<SparkLeafRenewal> RenewExhaustedLeavesAsync(
         this SparkWallet wallet,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
+        return wallet.RunWithSpendLockAsync(() => wallet.RenewExhaustedLeavesLockedAsync(ct), ct);
+    }
 
+    /// <summary>Unlocked renewal pass for callers already holding <see cref="SparkWallet.SpendLock"/>.</summary>
+    internal static async Task<SparkLeafRenewal> RenewExhaustedLeavesLockedAsync(
+        this SparkWallet wallet,
+        CancellationToken ct = default)
+    {
         var leaves = await wallet.GetLeavesAsync(ct).ConfigureAwait(false);
         return await wallet.RenewLeavesAsync(leaves, ct).ConfigureAwait(false);
     }

@@ -135,11 +135,7 @@ public static class ClaimService
                 _ = await wallet.RenewLeavesAsync(leaves, ct).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Best effort: spend paths renew anything left.
         }

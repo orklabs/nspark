@@ -142,12 +142,12 @@ public static class TransferService
 
         return await SendResolvingRefusalAsync(
             attempt,
-            async (sendAttempt, token) =>
+            (sendAttempt, token) => wallet.RunWithSpendLockAsync(async () =>
             {
-                // Select leaves to cover amount (exact match or swap)
-                var selectedLeaves = await wallet.SelectLeavesWithSwapAsync(amountSats, token).ConfigureAwait(false);
+                // Select leaves to cover amount (exact match or swap) under SpendLock.
+                var selectedLeaves = await wallet.SelectLeavesWithSwapLockedAsync(amountSats, token).ConfigureAwait(false);
                 return await wallet.TransferLeavesAsync(selectedLeaves, receiverIdentityPublicKey, sendAttempt, token).ConfigureAwait(false);
-            },
+            }, token),
             wallet.OutcomeOfFailedSendAsync,
             transfer => TransferMapping.ToModel(transfer, wallet.IdentityPublicKey),
             ct).ConfigureAwait(false);

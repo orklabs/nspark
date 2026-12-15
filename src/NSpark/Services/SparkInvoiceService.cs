@@ -784,16 +784,16 @@ public static class SparkInvoiceService
             : new TransferService.SendAttempt(invoice.TransferId, EarlierAttempt: true);
         return TransferService.SendResolvingRefusalAsync(
             attempt,
-            async (sendAttempt, token) =>
+            (sendAttempt, token) => wallet.RunWithSpendLockAsync(async () =>
             {
-                var leaves = await wallet.SelectLeavesWithSwapAsync(invoice.AmountSats, token).ConfigureAwait(false);
+                var leaves = await wallet.SelectLeavesWithSwapLockedAsync(invoice.AmountSats, token).ConfigureAwait(false);
                 return await wallet.TransferLeavesAsync(
                     leaves,
                     leaves.ToDictionary(l => l.Id, _ => invoice.Receiver, StringComparer.Ordinal),
                     invoice.Invoice,
                     sendAttempt,
                     token).ConfigureAwait(false);
-            },
+            }, token),
             wallet.OutcomeOfFailedSendAsync,
             transfer => TransferMapping.ToModel(transfer, wallet.IdentityPublicKey),
             ct);
@@ -850,9 +850,9 @@ public static class SparkInvoiceService
 
         return await TransferService.SendResolvingRefusalAsync(
             attempt,
-            async (sendAttempt, token) =>
+            (sendAttempt, token) => wallet.RunWithSpendLockAsync(async () =>
             {
-                var selections = await wallet.SelectLeavesWithSwapAsync(amounts, token).ConfigureAwait(false);
+                var selections = await wallet.SelectLeavesWithSwapLockedAsync(amounts, token).ConfigureAwait(false);
                 var leaves = new List<SparkLeaf>();
                 var receiverByLeaf = new Dictionary<string, byte[]>(StringComparer.Ordinal);
                 for (var i = 0; i < selections.Count; i++)
@@ -865,7 +865,7 @@ public static class SparkInvoiceService
                 }
 
                 return await wallet.TransferLeavesAsync(leaves, receiverByLeaf, sparkInvoice: null, sendAttempt, token).ConfigureAwait(false);
-            },
+            }, token),
             wallet.OutcomeOfFailedSendAsync,
             transfer => TransferMapping.ToModel(transfer, wallet.IdentityPublicKey),
             ct).ConfigureAwait(false);

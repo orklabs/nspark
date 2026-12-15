@@ -30,6 +30,10 @@ public static class ConsolidationService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
+        if (maxLeavesPerRound < 2)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxLeavesPerRound), maxLeavesPerRound, "maxLeavesPerRound must be at least 2.");
+        }
 
         // Un-freeze what we can first: renewal resets low refund timelocks so
         // those leaves can join the swap instead of being skipped. Best-effort —
@@ -38,7 +42,7 @@ public static class ConsolidationService
         {
             _ = await wallet.RenewExhaustedLeavesAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Best-effort: the affected leaves surface in SkippedLeaves.
         }
@@ -50,47 +54,54 @@ public static class ConsolidationService
         var rounds = 0;
         while (rounds < MaxRounds)
         {
-            var movable = Swappable(current);
-            var ideal = BinaryDecomposition(movable.Sum(l => l.ValueSats));
-            if (movable.Count <= ideal.Length)
+            ct.ThrowIfCancellationRequested();
+            var (progressed, updated) = await wallet.RunWithSpendLockAsync(async () =>
+            {
+                var latest = await wallet.GetLeavesAsync(ct).ConfigureAwait(false);
+                var movable = Swappable(latest);
+                var ideal = BinaryDecomposition(movable.Sum(l => l.ValueSats));
+                if (movable.Count <= ideal.Length)
+                {
+                    return (false, latest);
+                }
+
+                // Merge the smallest leaves first — they are the ones that make
+                // exits uneconomical and bundles huge.
+                var batch = movable
+                    .OrderBy(l => l.ValueSats)
+                    .Take(maxLeavesPerRound)
+                    .ToList();
+                var batchTotal = batch.Sum(l => l.ValueSats);
+                var targets = BinaryDecomposition(batchTotal);
+                if (batch.Count <= targets.Length || batchTotal == 0)
+                {
+                    return (false, latest);
+                }
+
+                _ = await wallet.ProcessSwapBatchAsync(batch, targets, ct).ConfigureAwait(false);
+
+                // Swap outputs can arrive in the renewal range; renew them so the next round can use
+                // them (best effort, as before the first round). Already inside SpendLock.
+                try
+                {
+                    _ = await wallet.RenewExhaustedLeavesLockedAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    // Best effort: the affected leaves surface in SkippedLeaves.
+                }
+
+                var refreshed = await wallet.GetLeavesAsync(ct).ConfigureAwait(false);
+                return (refreshed.Count < latest.Count, refreshed);
+            }, ct).ConfigureAwait(false);
+
+            current = updated;
+            if (!progressed)
             {
                 break;
             }
 
-            // Merge the smallest leaves first — they are the ones that make
-            // exits uneconomical and bundles huge.
-            var batch = movable
-                .OrderBy(l => l.ValueSats)
-                .Take(maxLeavesPerRound)
-                .ToList();
-            var batchTotal = batch.Sum(l => l.ValueSats);
-            var targets = BinaryDecomposition(batchTotal);
-            if (batch.Count <= targets.Length || batchTotal == 0)
-            {
-                break;
-            }
-
-            _ = await wallet.ProcessSwapBatchAsync(batch, targets, ct).ConfigureAwait(false);
             rounds++;
-
-            // Swap outputs can arrive in the renewal range; renew them so the next round can use
-            // them (best effort, as before the first round).
-            try
-            {
-                _ = await wallet.RenewExhaustedLeavesAsync(ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Best effort: the affected leaves surface in SkippedLeaves.
-            }
-
-            var refreshed = await wallet.GetLeavesAsync(ct).ConfigureAwait(false);
-            if (refreshed.Count >= current.Count)
-            {
-                break; // no progress — stop
-            }
-
-            current = refreshed;
         }
 
         return new SparkLeafConsolidation(

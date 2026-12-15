@@ -118,23 +118,26 @@ public static class HtlcService
             }
         }
 
-        var leaves = await wallet.SelectLeavesWithSwapAsync(amountSats, ct).ConfigureAwait(false);
-        var transferRequest = await wallet.HtlcTransferRequestAsync(
-            leaves, receiver, paymentHash, transferId.ToString("D"), expiryTime, CreateOperation, ct).ConfigureAwait(false);
-
-        // As the reference SDK's swapNodesForPreimage asks for an HTLC between wallets: a send of no invoice, with no fee.
-        var request = LightningService.PreimageSwapRequest(paymentHash, 0, string.Empty, 0, transferRequest);
-        var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-        headers.Add(RenewalService.IdempotencyKeyHeader, transferId.ToString("D"));
-        var response = await wallet.GetCoordinatorClient()
-            .initiate_preimage_swap_v3Async(request, headers, cancellationToken: ct).ConfigureAwait(false);
-        var transfer = response.Transfer;
-        if (transfer is null || !Guid.TryParse(transfer.Id, out var id) || id != transferId)
+        return await wallet.RunWithSpendLockAsync(async () =>
         {
-            throw new SparkUntrustedResponseException(CreateOperation, $"The coordinator did not return HTLC transfer {transferId}.");
-        }
+            var leaves = await wallet.SelectLeavesWithSwapLockedAsync(amountSats, ct).ConfigureAwait(false);
+            var transferRequest = await wallet.HtlcTransferRequestAsync(
+                leaves, receiver, paymentHash, transferId.ToString("D"), expiryTime, CreateOperation, ct).ConfigureAwait(false);
 
-        return TransferMapping.ToModel(transfer, wallet.IdentityPublicKey);
+            // As the reference SDK's swapNodesForPreimage asks for an HTLC between wallets: a send of no invoice, with no fee.
+            var request = LightningService.PreimageSwapRequest(paymentHash, 0, string.Empty, 0, transferRequest);
+            var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+            headers.Add(RenewalService.IdempotencyKeyHeader, transferId.ToString("D"));
+            var response = await wallet.GetCoordinatorClient()
+                .initiate_preimage_swap_v3Async(request, headers, cancellationToken: ct).ConfigureAwait(false);
+            var transfer = response.Transfer;
+            if (transfer is null || !Guid.TryParse(transfer.Id, out var id) || id != transferId)
+            {
+                throw new SparkUntrustedResponseException(CreateOperation, $"The coordinator did not return HTLC transfer {transferId}.");
+            }
+
+            return TransferMapping.ToModel(transfer, wallet.IdentityPublicKey);
+        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>

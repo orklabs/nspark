@@ -1,5 +1,6 @@
 using Google.Protobuf;
 using NSpark.Connection;
+using NSpark.Exceptions;
 using NSpark.Models;
 using NSpark.Proto;
 
@@ -259,19 +260,33 @@ public static class BalanceService
     /// <summary>Every page of the pending inbound transfers of the wallet with identity <paramref name="receiver"/>.</summary>
     internal static async Task<IReadOnlyList<Transfer>> QueryAllPendingTransfersAsync(OperatorReader reader, byte[] receiver, CancellationToken ct)
     {
+        const int maxPages = 1_000;
         var transfers = new List<Transfer>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
         var offset = 0;
-        while (true)
+        for (var pageIndex = 0; pageIndex < maxPages; pageIndex++)
         {
             var page = await ClaimService.QueryPendingTransfersAsync(reader, receiver, TransferPageSize, offset, ct).ConfigureAwait(false);
-            transfers.AddRange(page);
-            if (page.Count < TransferPageSize)
+            var addedNew = false;
+            foreach (var transfer in page)
+            {
+                if (seenIds.Add(transfer.Id))
+                {
+                    transfers.Add(transfer);
+                    addedNew = true;
+                }
+            }
+
+            if (page.Count < TransferPageSize || !addedNew)
             {
                 return transfers;
             }
 
             offset += page.Count;
         }
+
+        throw new SparkUntrustedResponseException(
+            "transfer.pending", $"The coordinator exceeded the maximum of {maxPages} pending transfer pages.");
     }
 
     /// <summary>
@@ -302,10 +317,10 @@ public static class BalanceService
         var client = reader.Coordinator();
         var headers = await reader.HeadersAsync(ct).ConfigureAwait(false);
         var identity = ByteString.CopyFrom(party);
+        const int maxPages = 1_000;
         var transfers = new List<Transfer>();
         long offset = 0;
-        long previousOffset = -1;
-        while (offset >= 0)
+        for (var pageIndex = 0; pageIndex < maxPages && offset >= 0; pageIndex++)
         {
             var filter = new TransferFilter
             {
@@ -326,12 +341,11 @@ public static class BalanceService
 
             var response = await client.query_all_transfersAsync(filter, headers, cancellationToken: ct).ConfigureAwait(false);
             transfers.AddRange(response.Transfers);
-            if (response.Transfers.Count < TransferPageSize || response.Offset == previousOffset)
+            if (response.Transfers.Count < TransferPageSize || response.Offset <= offset)
             {
                 break;
             }
 
-            previousOffset = response.Offset;
             offset = response.Offset;
         }
 
@@ -523,9 +537,32 @@ public static class BalanceService
         {
             try
             {
+                _ = await wallet.RenewExhaustedLeavesAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // Best effort: a leaf that could not be renewed is simply left out of this spend.
+            }
+
+            leaves = await wallet.GetLeavesAsync(ct).ConfigureAwait(false);
+        }
+
+        return leaves.Where(l => l.IsSpendable).ToList();
+    }
+
+    /// <summary>Spendable leaves helper for callers already holding <see cref="SparkWallet.SpendLock"/>.</summary>
+    internal static async Task<IReadOnlyList<SparkLeaf>> GetSpendableLeavesLockedAsync(
+        this SparkWallet wallet,
+        CancellationToken ct = default)
+    {
+        var leaves = await wallet.GetLeavesAsync(ct).ConfigureAwait(false);
+        if (RenewalService.RenewalCandidates(leaves).Renewable.Count > 0)
+        {
+            try
+            {
                 _ = await wallet.RenewLeavesAsync(leaves, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 // Best effort: a leaf that could not be renewed is simply left out of this spend.
             }

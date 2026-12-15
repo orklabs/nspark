@@ -66,6 +66,26 @@ public sealed class SparkWallet
     /// </summary>
     internal SemaphoreSlim ClaimLock { get; } = new(1, 1);
 
+    /// <summary>
+    /// Serialises leaf-spending, renewal, swap, and consolidation operations on this wallet so
+    /// concurrent spends never select or renew the same leaves simultaneously. Lock ordering:
+    /// always acquire <see cref="SpendLock"/> before <see cref="ClaimLock"/> (never the reverse).
+    /// </summary>
+    internal SemaphoreSlim SpendLock { get; } = new(1, 1);
+
+    internal async Task<T> RunWithSpendLockAsync<T>(Func<Task<T>> action, CancellationToken ct)
+    {
+        await SpendLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        finally
+        {
+            SpendLock.Release();
+        }
+    }
+
     /// <summary>Token outputs picked by sends that may still be in flight (see <see cref="TokenOutputLocks"/>).</summary>
     internal TokenOutputLocks TokenOutputLocks { get; } = new();
 

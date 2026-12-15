@@ -44,7 +44,7 @@ public static class SwapService
     /// Only spendable leaves take part (see <see cref="BalanceService.GetSpendableLeavesAsync"/>):
     /// frozen leaves are left out instead of failing the whole operation.
     /// </summary>
-    public static async Task<IReadOnlyList<SparkLeaf>> SelectLeavesWithSwapAsync(
+    public static Task<IReadOnlyList<SparkLeaf>> SelectLeavesWithSwapAsync(
         this SparkWallet wallet,
         long amountSats,
         CancellationToken ct = default)
@@ -55,7 +55,21 @@ public static class SwapService
             throw new ArgumentOutOfRangeException(nameof(amountSats), amountSats, "Target amount must be positive.");
         }
 
-        var leaves = await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false);
+        return wallet.RunWithSpendLockAsync(() => wallet.SelectLeavesWithSwapLockedAsync(amountSats, ct), ct);
+    }
+
+    /// <summary>Unlocked leaf selection with swap for callers already holding <see cref="SparkWallet.SpendLock"/>.</summary>
+    internal static async Task<IReadOnlyList<SparkLeaf>> SelectLeavesWithSwapLockedAsync(
+        this SparkWallet wallet,
+        long amountSats,
+        CancellationToken ct = default)
+    {
+        if (amountSats <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(amountSats), amountSats, "Target amount must be positive.");
+        }
+
+        var leaves = await wallet.GetSpendableLeavesLockedAsync(ct).ConfigureAwait(false);
 
         // First try exact selection (leaves that sum exactly to the target)
         var exact = TryExactSelection(leaves, amountSats);
@@ -65,12 +79,12 @@ public static class SwapService
         }
 
         // No exact match — swap leaves via SSP to get right denominations
-        _ = await wallet.RequestLeavesSwapAsync([amountSats], ct).ConfigureAwait(false);
+        _ = await wallet.RequestLeavesSwapLockedAsync([amountSats], ct).ConfigureAwait(false);
 
         // Retry selection with the swap's output (must find an exact match — never overspend).
         // The SSP may return leaves in the renewal range; renew them rather than leave them out,
         // as the reference SDK does before it uses swap outputs.
-        var afterSwap = await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false);
+        var afterSwap = await wallet.GetSpendableLeavesLockedAsync(ct).ConfigureAwait(false);
         exact = TryExactSelection(afterSwap, amountSats);
         if (exact != null)
         {
@@ -85,9 +99,9 @@ public static class SwapService
     /// <summary>
     /// Select, for each of <paramref name="amountsSats"/>, leaves that exactly cover it, no leaf
     /// twice; if the leaves cannot, swap once for all the amounts and select again. Returns the
-    /// selections in the order of the amounts.
+    /// selections in the order of the amounts. Callers must hold <see cref="SparkWallet.SpendLock"/>.
     /// </summary>
-    internal static async Task<IReadOnlyList<IReadOnlyList<SparkLeaf>>> SelectLeavesWithSwapAsync(
+    internal static async Task<IReadOnlyList<IReadOnlyList<SparkLeaf>>> SelectLeavesWithSwapLockedAsync(
         this SparkWallet wallet,
         IReadOnlyList<long> amountsSats,
         CancellationToken ct)
@@ -97,14 +111,14 @@ public static class SwapService
             throw new ArgumentOutOfRangeException(nameof(amountsSats), "Every target amount must be positive.");
         }
 
-        var exact = TryExactSelections(await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false), amountsSats);
+        var exact = TryExactSelections(await wallet.GetSpendableLeavesLockedAsync(ct).ConfigureAwait(false), amountsSats);
         if (exact != null)
         {
             return exact;
         }
 
-        _ = await wallet.RequestLeavesSwapAsync([.. amountsSats], ct).ConfigureAwait(false);
-        var afterSwap = await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false);
+        _ = await wallet.RequestLeavesSwapLockedAsync([.. amountsSats], ct).ConfigureAwait(false);
+        var afterSwap = await wallet.GetSpendableLeavesLockedAsync(ct).ConfigureAwait(false);
         return TryExactSelections(afterSwap, amountsSats)
             ?? throw new SparkTransferException(
                 Operation,
@@ -176,15 +190,25 @@ public static class SwapService
     /// Request leaf swap via SSP: splits existing leaves into target denominations.
     /// Returns the wallet's leaves after the swap's counter-transfer is claimed.
     /// </summary>
-    public static async Task<IReadOnlyList<SparkLeaf>> RequestLeavesSwapAsync(
+    public static Task<IReadOnlyList<SparkLeaf>> RequestLeavesSwapAsync(
         this SparkWallet wallet,
         long[] targetAmounts,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
         ArgumentNullException.ThrowIfNull(targetAmounts);
-        var totalTarget = targetAmounts.Sum();
-        var leaves = await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false);
+        _ = CheckedPositiveSum(targetAmounts, "swap target amounts");
+        return wallet.RunWithSpendLockAsync(() => wallet.RequestLeavesSwapLockedAsync(targetAmounts, ct), ct);
+    }
+
+    /// <summary>Unlocked swap helper for callers already holding <see cref="SparkWallet.SpendLock"/>.</summary>
+    internal static async Task<IReadOnlyList<SparkLeaf>> RequestLeavesSwapLockedAsync(
+        this SparkWallet wallet,
+        long[] targetAmounts,
+        CancellationToken ct = default)
+    {
+        var totalTarget = CheckedPositiveSum(targetAmounts, "swap target amounts");
+        var leaves = await wallet.GetSpendableLeavesLockedAsync(ct).ConfigureAwait(false);
 
         // Select leaves covering the total target (smallest first)
         var sorted = leaves
@@ -195,10 +219,19 @@ public static class SwapService
         long total = 0;
         foreach (var leaf in sorted)
         {
-            if (total < totalTarget)
+            if (total >= totalTarget)
             {
-                selected.Add(leaf);
-                total += leaf.ValueSats;
+                break;
+            }
+
+            selected.Add(leaf);
+            try
+            {
+                total = checked(total + leaf.ValueSats);
+            }
+            catch (OverflowException ex)
+            {
+                throw new SparkUntrustedResponseException("swap.select", "Selected leaf amounts overflow Int64.", ex);
             }
         }
 
@@ -209,6 +242,36 @@ public static class SwapService
         }
 
         return await wallet.ProcessSwapBatchAsync(selected, targetAmounts, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Overflow-checked sum of a non-empty list of positive satoshi amounts.</summary>
+    internal static long CheckedPositiveSum(IReadOnlyList<long> values, string label)
+    {
+        if (values.Count == 0)
+        {
+            throw new ArgumentException($"{label} must not be empty.", nameof(values));
+        }
+
+        long sum = 0;
+        foreach (var value in values)
+        {
+            if (value <= 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(values), value, $"{label} must contain only positive amounts, got {value}.");
+            }
+
+            try
+            {
+                sum = checked(sum + value);
+            }
+            catch (OverflowException ex)
+            {
+                throw new ArgumentException($"{label} sum overflows Int64.", nameof(values), ex);
+            }
+        }
+
+        return sum;
     }
 
     /// <summary>
@@ -224,6 +287,14 @@ public static class SwapService
         long[] targetAmounts,
         CancellationToken ct = default)
     {
+        var totalAmountSats = CheckedPositiveSum(leaves.Select(l => l.ValueSats).ToList(), "swap leaves");
+        var totalTarget = CheckedPositiveSum(targetAmounts, "swap target amounts");
+        if (totalTarget > totalAmountSats)
+        {
+            throw new ArgumentException(
+                $"Swap target total {totalTarget} exceeds selected leaf total {totalAmountSats}.", nameof(targetAmounts));
+        }
+
         var options = wallet.Options;
         var coordinatorClient = wallet.GetCoordinatorClient();
         var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
@@ -387,7 +458,6 @@ public static class SwapService
         }
 
         // Call SSP request_swap mutation
-        var totalAmountSats = leaves.Sum(l => l.ValueSats);
         var variables = new Dictionary<string, object?>
         {
             ["adaptor_pubkey"] = Convert.ToHexString(adaptorPubKey).ToLowerInvariant(),

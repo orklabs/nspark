@@ -613,8 +613,10 @@ public static class LightningService
             }
         }
 
-        var transfer = await wallet.StartLightningSendAsync(
-            payment, resumeTransferId ?? Guid.NewGuid().ToString("D"), ct).ConfigureAwait(false);
+        var transfer = await wallet.RunWithSpendLockAsync(
+            () => wallet.StartLightningSendLockedAsync(
+                payment, resumeTransferId ?? Guid.NewGuid().ToString("D"), ct),
+            ct).ConfigureAwait(false);
         return await wallet.RequestLightningSendAsync(payment, transfer.Id, ct).ConfigureAwait(false);
     }
 
@@ -646,7 +648,14 @@ public static class LightningService
     /// fee (swapping if needed) and hand them to the coordinator as an HTLC transfer to the SSP in
     /// one <c>initiate_preimage_swap_v3</c>. Returns the transfer the coordinator now holds.
     /// </summary>
-    internal static async Task<Transfer> StartLightningSendAsync(
+    internal static Task<Transfer> StartLightningSendAsync(
+        this SparkWallet wallet,
+        LightningPayment payment,
+        string transferId,
+        CancellationToken ct) =>
+        wallet.RunWithSpendLockAsync(() => wallet.StartLightningSendLockedAsync(payment, transferId, ct), ct);
+
+    private static async Task<Transfer> StartLightningSendLockedAsync(
         this SparkWallet wallet,
         LightningPayment payment,
         string transferId,
@@ -670,8 +679,8 @@ public static class LightningService
         // The SSP's key, before any leaf moves: a transfer to it needs one.
         var sspPubKey = options.RequireSspIdentityPublicKey();
 
-        // Select leaves covering invoice amount + fee (exact match or swap).
-        var selectedLeaves = await wallet.SelectLeavesWithSwapAsync(totalNeeded, ct).ConfigureAwait(false);
+        // Select leaves covering invoice amount + fee (exact match or swap). Caller holds SpendLock.
+        var selectedLeaves = await wallet.SelectLeavesWithSwapLockedAsync(totalNeeded, ct).ConfigureAwait(false);
 
         // 16 days from now, as the reference SDK sets it.
         var transferRequest = await wallet.HtlcTransferRequestAsync(

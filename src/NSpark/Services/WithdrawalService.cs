@@ -121,24 +121,27 @@ public static class WithdrawalService
         // Fail fast on a malformed or wrong-network destination, before any leaf is moved.
         _ = CoopExitValidator.CheckDestination(onChainAddress, wallet.Options.Network);
 
-        // Select leaves that sum to exactly the requested amount (swapping via the SSP if
-        // needed): the SSP exits the full value of the leaves it is given.
-        var selectedLeaves = await wallet.SelectLeavesWithSwapAsync(amountSats, ct).ConfigureAwait(false);
-        var selectedTotal = selectedLeaves.Sum(l => l.ValueSats);
-        if (selectedTotal != amountSats)
+        return await wallet.RunWithSpendLockAsync(async () =>
         {
-            throw new SparkWithdrawalException(
-                Operation, $"Selected leaves sum to {selectedTotal} sats, expected exactly {amountSats}.");
-        }
+            // Select leaves that sum to exactly the requested amount (swapping via the SSP if
+            // needed): the SSP exits the full value of the leaves it is given.
+            var selectedLeaves = await wallet.SelectLeavesWithSwapLockedAsync(amountSats, ct).ConfigureAwait(false);
+            var selectedTotal = selectedLeaves.Sum(l => l.ValueSats);
+            if (selectedTotal != amountSats)
+            {
+                throw new SparkWithdrawalException(
+                    Operation, $"Selected leaves sum to {selectedTotal} sats, expected exactly {amountSats}.");
+            }
 
-        // Bound the fee before asking the SSP to build the exit.
-        var quote = await wallet.GetFeeQuoteAsync(
-            selectedLeaves.Select(l => l.Id).ToArray(), onChainAddress, ct).ConfigureAwait(false);
-        var feeCap = CoopExitValidator.ResolveFeeCap(quote.FeeSats, maxFeeSats, amountSats);
+            // Bound the fee before asking the SSP to build the exit.
+            var quote = await wallet.GetFeeQuoteAsync(
+                selectedLeaves.Select(l => l.Id).ToArray(), onChainAddress, ct).ConfigureAwait(false);
+            var feeCap = CoopExitValidator.ResolveFeeCap(quote.FeeSats, maxFeeSats, amountSats);
 
-        var exit = await PerformCooperativeExitAsync(
-            wallet, selectedLeaves, amountSats, feeCap, onChainAddress, ct).ConfigureAwait(false);
-        return exit.Txid;
+            var exit = await PerformCooperativeExitAsync(
+                wallet, selectedLeaves, amountSats, feeCap, onChainAddress, ct).ConfigureAwait(false);
+            return exit.Txid;
+        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -153,7 +156,7 @@ public static class WithdrawalService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        var plan = await DrainPlanAsync(wallet, onChainAddress, ct).ConfigureAwait(false);
+        var plan = await DrainPlanAsync(wallet, onChainAddress, holdingSpendLock: false, ct).ConfigureAwait(false);
         return new WithdrawAllQuote(
             SpendableSats: plan.SpendableSats,
             QuotedFeeSats: plan.QuotedFeeSats,
@@ -190,23 +193,26 @@ public static class WithdrawalService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        var plan = await DrainPlanAsync(wallet, onChainAddress, ct).ConfigureAwait(false);
-        if (plan.SpendableSats <= 0)
+        return await wallet.RunWithSpendLockAsync(async () =>
         {
-            throw new SparkWithdrawalException(Operation, "Nothing is spendable: need at least 1 sat, have 0.");
-        }
+            var plan = await DrainPlanAsync(wallet, onChainAddress, holdingSpendLock: true, ct).ConfigureAwait(false);
+            if (plan.SpendableSats <= 0)
+            {
+                throw new SparkWithdrawalException(Operation, "Nothing is spendable: need at least 1 sat, have 0.");
+            }
 
-        var feeCap = CoopExitValidator.ResolveFeeCap(plan.QuotedFeeSats, maxFeeSats, plan.SpendableSats);
-        var exit = await PerformCooperativeExitAsync(
-            wallet, plan.Leaves, plan.SpendableSats, feeCap, onChainAddress, ct).ConfigureAwait(false);
-        return new WithdrawAllResult(
-            Txid: exit.Txid,
-            SentSats: plan.SpendableSats,
-            PayoutSats: exit.PayoutSats,
-            FrozenSats: plan.Balance.Frozen,
-            UnrenewedSats: plan.UnrenewedSats,
-            LockedSats: plan.Balance.Locked,
-            UnclaimedSats: plan.Balance.Incoming);
+            var feeCap = CoopExitValidator.ResolveFeeCap(plan.QuotedFeeSats, maxFeeSats, plan.SpendableSats);
+            var exit = await PerformCooperativeExitAsync(
+                wallet, plan.Leaves, plan.SpendableSats, feeCap, onChainAddress, ct).ConfigureAwait(false);
+            return new WithdrawAllResult(
+                Txid: exit.Txid,
+                SentSats: plan.SpendableSats,
+                PayoutSats: exit.PayoutSats,
+                FrozenSats: plan.Balance.Frozen,
+                UnrenewedSats: plan.UnrenewedSats,
+                LockedSats: plan.Balance.Locked,
+                UnclaimedSats: plan.Balance.Incoming);
+        }, ct).ConfigureAwait(false);
     }
 
     /// <param name="Leaves">Every spendable leaf.</param>
@@ -227,7 +233,11 @@ public static class WithdrawalService
     /// validate the destination, claim what is pending, renew what the coordinator will renew,
     /// and quote the fee for the rest.
     /// </summary>
-    private static async Task<DrainPlan> DrainPlanAsync(SparkWallet wallet, string onChainAddress, CancellationToken ct)
+    private static async Task<DrainPlan> DrainPlanAsync(
+        SparkWallet wallet,
+        string onChainAddress,
+        bool holdingSpendLock,
+        CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(onChainAddress);
         _ = CoopExitValidator.CheckDestination(onChainAddress, wallet.Options.Network);
@@ -235,12 +245,14 @@ public static class WithdrawalService
         {
             _ = await wallet.ClaimPendingTransfersAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Best effort: unclaimed sats are reported as such.
         }
 
-        var leaves = await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false);
+        var leaves = holdingSpendLock
+            ? await wallet.GetSpendableLeavesLockedAsync(ct).ConfigureAwait(false)
+            : await wallet.GetSpendableLeavesAsync(ct).ConfigureAwait(false);
         var balance = (await wallet.GetBalanceAsync(ct).ConfigureAwait(false)).SatsBalance;
         var spendable = leaves.Sum(l => l.ValueSats);
         long quotedFee = 0;
