@@ -12,4 +12,9 @@ public sealed record LightningSendStatus(
     string PaymentHash,
     string Status,
     long? FeeSats,
-    string? Preimage);
+    string? Preimage)
+{
+    /// <summary>Returns a log-safe string representation with <see cref="Preimage"/> redacted.</summary>
+    public override string ToString() =>
+        $"LightningSendStatus {{ PaymentHash = {PaymentHash}, Status = {Status}, FeeSats = {FeeSats}, Preimage = {(Preimage is null ? "null" : "<redacted>")} }}";
+}

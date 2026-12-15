@@ -80,7 +80,10 @@ internal sealed class SparkAuthenticator
     private readonly bool _requestRefreshToken;
     private readonly ConcurrentDictionary<string, RefreshCredential> _refreshCredentials = new(StringComparer.Ordinal);
 
-    private sealed record CachedToken(string Token, DateTimeOffset ExpiresAt, long LastUsedTicks);
+    private sealed record CachedToken(string Token, DateTimeOffset ExpiresAt, long LastUsedTicks)
+    {
+        public override string ToString() => $"CachedToken {{ Token = <redacted>, ExpiresAt = {ExpiresAt} }}";
+    }
 
     /// <summary>A refresh token the operator issued with a session, redeemable once for the next one.</summary>
     /// <param name="Token">The refresh token.</param>
@@ -88,7 +91,10 @@ internal sealed class SparkAuthenticator
     /// <param name="ExpiresAt">The operator's expiry for it, compared with its clock.</param>
     /// <param name="AmbiguousSince">When a redemption's outcome became unknown (a <see cref="Stopwatch"/> timestamp, which keeps counting through clock changes).</param>
     /// <param name="AmbiguousSinceWall">The same moment by the wall clock, which keeps counting while the machine sleeps.</param>
-    private sealed record RefreshCredential(string Token, string AttemptId, DateTimeOffset ExpiresAt, long? AmbiguousSince = null, DateTime? AmbiguousSinceWall = null);
+    private sealed record RefreshCredential(string Token, string AttemptId, DateTimeOffset ExpiresAt, long? AmbiguousSince = null, DateTime? AmbiguousSinceWall = null)
+    {
+        public override string ToString() => $"RefreshCredential {{ Token = <redacted>, AttemptId = {AttemptId}, ExpiresAt = {ExpiresAt} }}";
+    }
 
     /// <inheritdoc cref="SparkAuthenticator(ILogger{SparkAuthenticator}, int, TimeSpan?, ServerTimeSync?, bool)"/>
     public SparkAuthenticator()

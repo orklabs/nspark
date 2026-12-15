@@ -43,4 +43,8 @@ public sealed record LightningSend(
     public bool IsReturned => Transfer is null
         ? Status == nameof(PreimageRequestStatus.Returned)
         : Transfer.Status is nameof(TransferStatus.Returned) or nameof(TransferStatus.Expired);
+
+    /// <summary>Returns a log-safe string representation with <see cref="Preimage"/> redacted.</summary>
+    public override string ToString() =>
+        $"LightningSend {{ PaymentHash = {PaymentHash}, Status = {Status}, Preimage = {(Preimage is null ? "null" : "<redacted>")}, CreatedAt = {CreatedAt}, Transfer = {Transfer} }}";
 }

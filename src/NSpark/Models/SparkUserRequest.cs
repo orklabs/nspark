@@ -122,6 +122,10 @@ public sealed record SparkLightningReceiveRequest : SparkUserRequest
 
     /// <summary>The Spark transfer that delivers the payment, once there is one.</summary>
     public SparkSspTransfer? Transfer { get; init; }
+
+    /// <summary>Returns a log-safe string representation with <see cref="PaymentPreimage"/> redacted.</summary>
+    public override string ToString() =>
+        $"SparkLightningReceiveRequest {{ Id = {Id}, Status = {Status}, PaymentHash = {PaymentHash}, AmountSats = {AmountSats}, PaymentPreimage = {(PaymentPreimage is null ? "null" : "<redacted>")}, Transfer = {Transfer} }}";
 }
 
 /// <summary>A Lightning payment the wallet sent.</summary>
@@ -144,6 +148,10 @@ public sealed record SparkLightningSendRequest : SparkUserRequest
 
     /// <summary>The Spark transfer that paid the SSP.</summary>
     public SparkSspTransfer? Transfer { get; init; }
+
+    /// <summary>Returns a log-safe string representation with <see cref="PaymentPreimage"/> redacted.</summary>
+    public override string ToString() =>
+        $"SparkLightningSendRequest {{ Id = {Id}, Status = {Status}, FeeSats = {FeeSats}, IdempotencyKey = {IdempotencyKey}, PaymentPreimage = {(PaymentPreimage is null ? "null" : "<redacted>")}, Transfer = {Transfer} }}";
 }
 
 /// <summary>A withdrawal to a Bitcoin address (cooperative exit).</summary>

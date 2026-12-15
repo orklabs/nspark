@@ -81,11 +81,11 @@ public sealed class SparkWallet
     /// <summary>The coordinator: the first configured operator.</summary>
     internal string CoordinatorAddress => _client.Options.SigningOperators[0].Address;
 
-    /// <summary>Identity public key (33-byte compressed secp256k1) cached at wallet creation.</summary>
-    public byte[] IdentityPublicKey => _identityPublicKey;
+    /// <summary>Identity public key (33-byte compressed secp256k1) cached at wallet creation (defensive copy).</summary>
+    public byte[] IdentityPublicKey => (byte[])_identityPublicKey.Clone();
 
-    /// <summary>Deposit public key (33-byte compressed secp256k1) cached at wallet creation.</summary>
-    public byte[] DepositPublicKey => _depositPublicKey;
+    /// <summary>Deposit public key (33-byte compressed secp256k1) cached at wallet creation (defensive copy).</summary>
+    public byte[] DepositPublicKey => (byte[])_depositPublicKey.Clone();
 
     /// <summary>Identity public key hex string for this wallet.</summary>
     public string IdentityPublicKeyHex => Convert.ToHexString(_identityPublicKey).ToLowerInvariant();

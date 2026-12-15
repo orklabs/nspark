@@ -41,7 +41,12 @@ public sealed record Htlc(
     string SenderIdentityPublicKey,
     string ReceiverIdentityPublicKey,
     DateTimeOffset CreatedAt,
-    SparkTransfer? Transfer);
+    SparkTransfer? Transfer)
+{
+    /// <summary>Returns a log-safe string representation with <see cref="Preimage"/> redacted.</summary>
+    public override string ToString() =>
+        $"Htlc {{ PaymentHash = {PaymentHash}, Status = {Status}, Preimage = {(Preimage is null ? "null" : "<redacted>")}, SenderIdentityPublicKey = {SenderIdentityPublicKey}, ReceiverIdentityPublicKey = {ReceiverIdentityPublicKey}, CreatedAt = {CreatedAt}, Transfer = {Transfer} }}";
+}
 
 /// <summary>A page of HTLCs.</summary>
 /// <param name="Htlcs">This page's HTLCs.</param>

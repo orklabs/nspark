@@ -22,7 +22,10 @@ internal sealed class SspAuthenticator
     private readonly ConcurrentDictionary<string, CachedToken> _cache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<CachedToken>>> _inFlight = new(StringComparer.Ordinal);
 
-    private sealed record CachedToken(string Token, DateTimeOffset ExpiresAt);
+    private sealed record CachedToken(string Token, DateTimeOffset ExpiresAt)
+    {
+        public override string ToString() => $"CachedToken {{ Token = <redacted>, ExpiresAt = {ExpiresAt} }}";
+    }
 
     public SspAuthenticator(HttpClient httpClient, string sspUrl, SspRetryPolicy? retry = null)
     {
