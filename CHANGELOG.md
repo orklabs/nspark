@@ -55,6 +55,41 @@ migrate.
   deposit output's value, and carry the deposit address's verifying key. Otherwise the claim
   throws `SparkUntrustedResponseException`. The new deposit claims check their roots the same
   way (see Added).
+- **Lightning Address payments verify the returned BOLT-11 invoice before paying.**
+  `ResolveLightningAddressAsync` now validates the address components, requires HTTPS without
+  userinfo on mainnet for both the LNURL-pay endpoint and callback URL, enforces a 15 s HTTP
+  timeout, decodes the returned `pr` invoice, and verifies that its network matches the wallet
+  and its amount matches the requested millisatoshis.
+- **Queried deposit addresses are verified before claims and static-deposit reads.**
+  `ClaimDepositAsync`, `AdvancedDepositAsync`, and `ClaimMultiUtxoDepositAsync` now verify the
+  matched deposit address's proof of possession and P2TR verifying-key binding (falling back to
+  the wallet's index-0 static deposit key when operators omit `user_signing_public_key`) without
+  letting an unrelated bad unused address block a valid claim. `QueryStaticDepositAddressesAsync`
+  likewise verifies each returned static address.
+- **Cooperative exit connector input validation.** `CoopExitValidator` now verifies that each
+  connector transaction's input `vout` is within the exit transaction's output bounds and does
+  not spend the user's payout output.
+- **FROST adaptor signing v2 for leaf swaps.** All six `spark_frost` native libraries (macOS
+  arm64/x64, Linux x64/arm64, Windows x64/arm64) are rebuilt reproducibly from
+  `buildonspark/spark` (`467d3893`) with the adaptor-v2 patch and remapped build paths (no host
+  paths embedded), verified against `SHA256SUMS.txt` in CI and release workflows. `SwapService`
+  now sets `adaptor_v2 = true` on `RequestLeavesSwap` and signs swap leaves with `adaptorV2: true`.
+- **Mainnet HTTPS enforcement, private scalar validation, and secret redaction.**
+  - `SparkOptions` refuses plaintext `http://` URLs for `SspUrl` and `ExplorerBaseUrl` on
+    mainnet.
+  - `SparkSigner` validates private scalar lengths and secp256k1 order bounds, fails closed with
+    `SparkUntrustedResponseException` when claim ECIES decryption returns corrupt keys, zeroes
+    transient key/nonce buffers, and avoids zeroing buffers returned by custom `ISparkSigner`
+    implementations. `KeyDerivation` bounds BIP-32 seed length (16–64 bytes) and non-negative
+    static deposit indices.
+  - `RawTransaction` rejects non-canonical CompactSize encodings and zero-input segwit
+    transactions.
+  - `LightningSend`, `LightningSendStatus`, `Htlc`, `SparkUserRequest`, `SparkAuthenticator`, and
+    `SspAuthenticator` redact preimages and bearer/session tokens in `ToString()`, and
+    `SparkWallet` returns defensive copies of cached public keys.
+  - `EventService` drops deposit notifications explicitly tagged with another network (while
+    still accepting `Network.Unspecified`) and guards token balance event encoding against
+    malformed token identifiers.
 
 ### Added
 - `ResolveSendOutcomeAsync(transferId)` (the reference SDK's `resolveSendOutcome`): what became
@@ -210,10 +245,16 @@ operator stand-in and, where no funds move, against mainnet:
   - `GetNodeTimelocksAsync(nodeId)` returns `SparkNodeTimelocks`: a node's own timelock and its
     refund's. Each is null where there is none.
   - `SparkAddress.FromTaprootAddress(address, network)`.
-- **Signer members.** `ISparkSigner` has three new members: `SignTaprootKeySpendAsync`,
-  `SignSchnorrWithIdentityKeyAsync` and `ComputeHtlcPreimageAsync`. Their default
-  implementations throw `NotSupportedException`. A custom signer still compiles and works,
-  except for the features that need the new members. `SparkSigner` implements all three.
+  - `SparkOptions.ExplorerBaseUrl` and `SparkOptions.GetDefaultExplorerBaseUrl(network)` allow
+    configuring the block explorer base URL (HTTPS required on mainnet) used for raw transaction
+    fetches and broadcasts, with a 15 s per-request timeout.
+- **Signer members.** `ISparkSigner` has four new members with default implementations:
+  `SignTaprootKeySpendAsync`, `SignSchnorrWithIdentityKeyAsync`, `ComputeHtlcPreimageAsync`, and
+  an `adaptorV2` overload of `SignLeafFrostAsync` (which delegates to the existing overload by
+  default when `adaptorV2` is false and throws `NotSupportedException` when `adaptorV2` is true).
+  `FrostAggregator.Aggregate` adds an optional `adaptorV2` parameter (default `false`). A custom signer still
+  compiles and works, except for features that need the new members. `SparkSigner` implements all
+  four.
 
 ### Changed
 - **Breaking:** leaves a failed Lightning send gave back after the operators applied its key
@@ -274,6 +315,33 @@ operator stand-in and, where no funds move, against mainnet:
   coordinator repeating a cursor kept the wallet paging forever. A page is now followed only
   when it says another page follows, and a repeated cursor throws
   `SparkUntrustedResponseException` (`token.outputs`).
+- **Concurrent wallet spends, swaps, renewals, and consolidations are serialized.**
+  `SparkWallet` now coordinates leaf-spending operations (transfers, Spark invoices, Lightning
+  sends, cooperative exits, HTLCs, swaps, leaf renewals, and per-round consolidation) under a
+  single spend lock (always acquired before the claim lock, with consolidation reading leaves
+  inside the lock) to prevent leaf double-selection across concurrent calls.
+- **Token selection, output lock release, and concurrent idempotency coalescing.**
+  - Fixed `SmallFirst` token output selection when merging more than 1,000 outputs so the
+    smallest selected outputs are properly replaced by larger ones, added checked `UInt128`
+    accumulation, deterministic tie-breakers, and a 1,000-page ceiling on output fetches.
+  - Token outputs locked during a send are now released if the call fails or is cancelled before
+    `broadcast_transaction` is dispatched, instead of staying held for 30 s.
+  - Concurrent token transfers sharing an idempotency key now coalesce onto an isolated build
+    task so cancelling one caller does not cancel sibling callers, while mismatched parameters
+    for the same key are rejected both in-flight and after completion.
+- **Transport, retry, auth, and pagination hardening.**
+  - Excluded `start_transfer_v3` from automatic gRPC retries alongside `start_transfer_v2`,
+    disposed gRPC channels gracefully in `SparkConnection.DisposeAsync`, and rejected empty
+    operator lists on connection creation.
+  - Prevented `SspRetryPolicy` from retrying TLS certificate `AuthenticationException` failures,
+    disabled retries on non-idempotent webhook registration and SSP challenge verification,
+    guarded SSP/Spark authentication calls with bounded timeouts and null/empty checks, added
+    strict UTC ISO-8601 nanosecond timestamp parsing, and checked nullable GraphQL numeric
+    fields and checked satoshi sums in swaps.
+  - Configured `SocketsHttpHandler.PooledConnectionLifetime` (2 minutes) with infinite handler
+    lifetime in `AddNSpark` so cached `HttpClient` instances observe DNS updates.
+  - Bounded transfer and pending-transfer pagination (1,000-page cap + monotonic offset / seen-id
+    checks) and stopped best-effort cleanup catches from swallowing caller cancellation.
 
 ## [0.3.0-alpha.2] - 2026-10-24
 
