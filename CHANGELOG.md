@@ -65,7 +65,9 @@ migrate.
   matched deposit address's proof of possession and P2TR verifying-key binding (falling back to
   the wallet's index-0 static deposit key when operators omit `user_signing_public_key`) without
   letting an unrelated bad unused address block a valid claim. `QueryStaticDepositAddressesAsync`
-  likewise verifies each returned static address.
+  likewise verifies each returned static address, and `RefundStaticDepositAsync` verifies the
+  coordinator's returned `VerifyingPublicKey` matches the on-chain deposit output script and
+  rejects refunds below the 330-sat dust limit.
 - **Cooperative exit connector input validation.** `CoopExitValidator` now verifies that each
   connector transaction's input `vout` is within the exit transaction's output bounds and does
   not spend the user's payout output.
@@ -334,10 +336,17 @@ operator stand-in and, where no funds move, against mainnet:
     disposed gRPC channels gracefully in `SparkConnection.DisposeAsync`, and rejected empty
     operator lists on connection creation.
   - Prevented `SspRetryPolicy` from retrying TLS certificate `AuthenticationException` failures,
-    disabled retries on non-idempotent webhook registration and SSP challenge verification,
-    guarded SSP/Spark authentication calls with bounded timeouts and null/empty checks, added
-    strict UTC ISO-8601 nanosecond timestamp parsing, and checked nullable GraphQL numeric
-    fields and checked satoshi sums in swaps.
+    disabled retries on non-idempotent webhook registration, Lightning send requests, and SSP
+    challenge verification, rejected webhook URLs with embedded credentials while scrubbing the
+    webhook secret from SSP errors, guarded SSP/Spark authentication calls with bounded timeouts
+    and null/empty checks, added strict UTC ISO-8601 nanosecond timestamp parsing, and checked
+    nullable GraphQL numeric fields and checked satoshi sums in swaps.
+  - Switched transfer, swap, Lightning preimage-swap, HTLC, and cooperative-exit expiry
+    timestamps to the operator-synced `ServerTimeSync` clock, chunked `query_nodes` parent
+    lookups in `RecoveryService` and `RenewalService` into 100-node batches, validated and
+    normalized BOLT-11 invoices in `GetLightningSendFeeEstimateAsync`, aligned
+    `TokenAllowanceService` spent-output tie-breaking with `TokenService.TransferDraft`, and
+    switched `WithdrawAll` / `QuoteWithdrawAll` drain planning to sats-only balance reads.
   - Configured `SocketsHttpHandler.PooledConnectionLifetime` (2 minutes) with infinite handler
     lifetime in `AddNSpark` so cached `HttpClient` instances observe DNS updates.
   - Bounded transfer and pending-transfer pagination (1,000-page cap + monotonic offset / seen-id

@@ -638,6 +638,288 @@ public sealed class SecurityAndConcurrencyHardeningTests
         req.Transfer.TransferPackage.LeavesToSend[0].UserSignature.Length.Should().Be(32);
     }
 
+    // ────────────────────────── Cross-SDK Parity Hardening ──────────────────────────
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task RefundStaticDeposit_rejects_sub_dust_output_and_mismatched_verifying_key(CancellationToken ct)
+    {
+        var realKey = new Key().PubKey.ToBytes();
+        var wrongKey = new Key().PubKey.ToBytes();
+        var staticAddr = RenewalService.LeafNodeAddress(realKey, SparkNetwork.Regtest);
+        var destinationAddr = RenewalService.LeafNodeAddress(wrongKey, SparkNetwork.Regtest);
+        var staticScript = CoopExitValidator.ScriptPubKeyFor(staticAddr, SparkNetwork.Regtest);
+
+        Transaction MakeDepositTx(ulong sats)
+        {
+            var tx = Transaction.Create(NBitcoin.Network.RegTest);
+            tx.Version = 2;
+            tx.Inputs.Add(new TxIn(new NBitcoin.OutPoint(new uint256(Enumerable.Repeat((byte)0x55, 32).ToArray()), 0)));
+            tx.Outputs.Add(new TxOut(Money.Satoshis(sats), staticScript));
+            return tx;
+        }
+
+        // 500 sats - 194 sats fee = 306 sats < 330 dust limit -> rejected before operator signing.
+        var smallTx = MakeDepositTx(500);
+        var smallTxId = smallTx.GetHash().ToString();
+        var okTx = MakeDepositTx(5_000);
+        var okTxId = okTx.GetHash().ToString();
+
+        var explorer = new StubHttpHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith($"/{smallTxId}/hex", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(smallTx.ToHex(), Encoding.UTF8, "text/plain") };
+            }
+
+            if (path.EndsWith($"/{okTxId}/hex", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(okTx.ToHex(), Encoding.UTF8, "text/plain") };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var state = FakeOperatorState.Accepting();
+        state.Answer("initiate_static_deposit_utxo_refund", _ => new InitiateStaticDepositUtxoRefundResponse
+        {
+            DepositAddress = new DepositAddressQueryResult
+            {
+                DepositAddress = staticAddr,
+                VerifyingPublicKey = ByteString.CopyFrom(wrongKey),
+            },
+            RefundTxSigningResult = new SigningResult(),
+        });
+
+        await FakeOperator.RunAsync(
+            state,
+            async wallet =>
+            {
+                await FluentActions.Awaiting(() =>
+                    wallet.RefundStaticDepositAsync(smallTxId, destinationAddr, satsPerVbyte: 1, outputIndex: 0, ct))
+                    .Should().ThrowAsync<SparkConfigurationException>()
+                    .WithMessage("*dust*");
+
+                await FluentActions.Awaiting(() =>
+                    wallet.RefundStaticDepositAsync(okTxId, destinationAddr, satsPerVbyte: 1, outputIndex: 0, ct))
+                    .Should().ThrowAsync<SparkUntrustedResponseException>()
+                    .WithMessage("*verifying key*");
+            },
+            ssp: explorer);
+    }
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task Recovery_and_Renewal_chunk_query_nodes_batches_at_100(CancellationToken ct)
+    {
+        var owner = SparkSigner.FromMnemonic(FakeOperator.Mnemonic, 0).GetIdentityPublicKeyAsync(ct).GetAwaiter().GetResult();
+        var batchSizes = new List<int>();
+        var state = FakeOperatorState.Accepting();
+
+        var initialNodes = new Dictionary<string, TreeNode>();
+        var parentNodes = new Dictionary<string, TreeNode>();
+        var renewingLeaves = new List<SparkLeaf>();
+        for (var i = 0; i < 105; i++)
+        {
+            var leafId = $"leaf-{i:D3}";
+            var parentId = $"parent-{i:D3}";
+            var nodeTx = MakeLeafTx((byte)(i % 200 + 1), 1_000);
+            var lowRefund = Transaction.Create(NBitcoin.Network.RegTest);
+            lowRefund.Version = 2;
+            lowRefund.Inputs.Add(new TxIn(new NBitcoin.OutPoint(new uint256(Enumerable.Repeat((byte)0x11, 32).ToArray()), 0))
+            {
+                Sequence = new Sequence((1u << 30) | 150u),
+            });
+            lowRefund.Outputs.Add(new TxOut(Money.Satoshis(1_000), new Script(new byte[34] { 0x51, 0x20, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 })));
+
+            var leafNode = new TreeNode
+            {
+                Id = leafId,
+                TreeId = "tree-1",
+                ParentNodeId = parentId,
+                Value = 1_000,
+                Status = "AVAILABLE",
+                OwnerIdentityPublicKey = ByteString.CopyFrom(owner),
+                VerifyingPublicKey = ByteString.CopyFrom(owner),
+                NodeTx = ByteString.CopyFrom(nodeTx),
+                RefundTx = ByteString.CopyFrom(lowRefund.ToBytes()),
+            };
+            initialNodes[leafId] = leafNode;
+            renewingLeaves.Add(new SparkLeaf(leafId, "tree-1", 1_000, "AVAILABLE") { Node = leafNode });
+
+            parentNodes[parentId] = new TreeNode
+            {
+                Id = parentId,
+                TreeId = "tree-1",
+                Value = 1_000,
+                Status = "SPLIT",
+                OwnerIdentityPublicKey = ByteString.CopyFrom(owner),
+                VerifyingPublicKey = ByteString.CopyFrom(owner),
+                NodeTx = ByteString.CopyFrom(nodeTx),
+            };
+        }
+
+        state.Answer("query_nodes", raw =>
+        {
+            var req = QueryNodesRequest.Parser.ParseFrom(raw);
+            var resp = new QueryNodesResponse();
+            if (req.NodeIds is { NodeIds.Count: > 0 })
+            {
+                batchSizes.Add(req.NodeIds.NodeIds.Count);
+                foreach (var id in req.NodeIds.NodeIds)
+                {
+                    if (parentNodes.TryGetValue(id, out var p))
+                    {
+                        resp.Nodes[id] = p;
+                    }
+                }
+
+                return resp;
+            }
+
+            foreach (var kv in initialNodes.Skip((int)req.Offset).Take(req.Limit > 0 ? (int)req.Limit : initialNodes.Count))
+            {
+                resp.Nodes[kv.Key] = kv.Value;
+            }
+
+            return resp;
+        });
+
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            var snapshot = await wallet.GetRecoverySnapshotAsync(ct);
+            snapshot.Leaves.Should().HaveCount(105);
+            snapshot.Nodes.Should().HaveCount(105);
+
+            batchSizes.Should().Equal(100, 5);
+            batchSizes.Clear();
+
+            // Renewal parent lookup must also chunk at 100 (subsequent renewal RPCs fail cleanly per-leaf).
+            _ = await wallet.RenewLeavesAsync(renewingLeaves, ct);
+            batchSizes.Should().Equal(100, 5);
+        });
+    }
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task Expiry_timestamps_use_ServerTimeSync_clock(CancellationToken ct)
+    {
+        var futureServerTime = DateTimeOffset.UtcNow.AddDays(30);
+        var serverRfc1123 = futureServerTime.UtcDateTime.ToString("ddd, dd MMM yyyy HH:mm:ss 'GMT'", System.Globalization.CultureInfo.InvariantCulture);
+
+        await FakeOperator.RunAsync(FakeOperatorState.Accepting(), async wallet =>
+        {
+            var nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            wallet.Clock.Record(serverRfc1123, "0", nowTs, nowTs);
+            wallet.Clock.IsSynced.Should().BeTrue();
+
+            // An HTLC expiry in the local future (+1 day) is in the past on the server clock (+30 days) and must be rejected.
+            var receiver = NSpark.Services.SparkAddress.Encode(wallet.IdentityPublicKey, SparkNetwork.Regtest);
+            await FluentActions.Awaiting(() =>
+                wallet.CreateHtlcAsync(receiver, 100, DateTimeOffset.UtcNow.AddDays(1), ct: ct))
+                .Should().ThrowAsync<ArgumentOutOfRangeException>();
+        });
+    }
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task GetLightningSendFeeEstimate_validates_network_and_normalizes_invoice(CancellationToken ct)
+    {
+        var ssp = new FakeSspHandler(_ => """{"lightning_send_fee_estimate":{"fee_estimate":{"original_value":5,"original_unit":"SATOSHI"}}}""");
+
+        await FakeOperator.RunAsync(
+            FakeOperatorState.Accepting(),
+            async wallet =>
+            {
+                // Malformed and wrong-network (mainnet) invoices fail before calling SSP.
+                await FluentActions.Awaiting(() => wallet.GetLightningSendFeeEstimateAsync("not-a-bolt11", ct: ct))
+                    .Should().ThrowAsync<InvalidBolt11Exception>();
+                await FluentActions.Awaiting(() => wallet.GetLightningSendFeeEstimateAsync(Bolt11InvoiceTests.Coffee2500u, ct: ct))
+                    .Should().ThrowAsync<InvalidBolt11Exception>();
+                ssp.Requests.Should().BeEmpty();
+
+                // Uppercase + whitespace regtest invoice is trimmed and lowercased before sending to SSP.
+                var regtestInvoice = Bolt11InvoiceTests.WithHrp("lnbcrt2500u");
+                var fee = await wallet.GetLightningSendFeeEstimateAsync($"  {regtestInvoice.ToUpperInvariant()} \n", ct: ct);
+                fee.Should().Be(5);
+                ssp.Requests.Should().ContainSingle();
+                ssp.Requests[0].Variable("encoded_invoice").GetString().Should().Be(regtestInvoice);
+            },
+            ssp: ssp);
+    }
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task RequestLightningSend_does_not_retry_transient_SSP_errors(CancellationToken ct)
+    {
+        var sendRequests = 0;
+        var ssp = new StubHttpHandler(req =>
+        {
+            var body = req.Content!.ReadAsStringAsync(ct).GetAwaiter().GetResult();
+            if (body.Contains("get_challenge(", StringComparison.Ordinal))
+            {
+                return JsonResponse("""{"data":{"get_challenge":{"protected_challenge":"Y2hhbGxlbmdl"}}}""");
+            }
+
+            if (body.Contains("verify_challenge(", StringComparison.Ordinal))
+            {
+                return JsonResponse("""{"data":{"verify_challenge":{"session_token":"tok","valid_until":"2099-01-01T00:00:00Z"}}}""");
+            }
+
+            Interlocked.Increment(ref sendRequests);
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        });
+
+        await FakeOperator.RunAsync(
+            FakeOperatorState.Accepting(),
+            async wallet =>
+            {
+                var payment = new LightningPayment(Bolt11InvoiceTests.WithHrp("lnbcrt2500u"), maxFeeSats: 100, amountSats: null, idempotencyKey: null, SparkNetwork.Regtest);
+                var transferId = Guid.NewGuid().ToString("D");
+
+                var ex = (await FluentActions.Awaiting(() => wallet.RequestLightningSendAsync(payment, transferId, ct))
+                    .Should().ThrowAsync<SparkLightningSendIncompleteException>()).Which;
+                ex.TransferId.Should().Be(transferId);
+            },
+            ssp: ssp);
+
+        sendRequests.Should().Be(1, "RequestLightningSendAsync must be one-shot so transient drops never retry blindly");
+    }
+
+    [Test]
+    public void TokenService_OrderSpentOutputs_tie_breaks_equal_vouts_by_tx_hash()
+    {
+        var highHash = MakeTokenOutput(0xBB, 10, vout: 0);
+        var lowHash = MakeTokenOutput(0x11, 20, vout: 0);
+        var voutOne = MakeTokenOutput(0x01, 30, vout: 1);
+
+        var ordered = TokenService.OrderSpentOutputs([voutOne, highHash, lowHash]).ToList();
+        ordered.Should().Equal(lowHash, highHash, voutOne);
+    }
+
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task QuoteWithdrawAll_reads_sats_balance_without_querying_tokens(CancellationToken ct)
+    {
+        var tokenQueries = 0;
+        var state = FakeOperatorState.Accepting();
+        state.Answer("query_token_outputs", _ =>
+        {
+            Interlocked.Increment(ref tokenQueries);
+            return new QueryTokenOutputsResponse();
+        });
+
+        var destination = RenewalService.LeafNodeAddress(new Key().PubKey.ToBytes(), SparkNetwork.Regtest);
+        await FakeOperator.RunAsync(state, async wallet =>
+        {
+            var quote = await wallet.QuoteWithdrawAllAsync(destination, ct);
+            quote.SpendableSats.Should().Be(0);
+        });
+
+        tokenQueries.Should().Be(0);
+    }
+
     // ────────────────────────── Helpers ──────────────────────────
 
     private static byte[] MakeLeafTx(byte tag, ulong sats)
