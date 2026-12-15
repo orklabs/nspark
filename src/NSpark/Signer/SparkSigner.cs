@@ -782,3 +782,19 @@ public sealed class SparkSigner : ISparkSigner
         return padded;
     }
 }
+
+internal static class SparkSignerExtensions
+{
+    /// <summary>
+    /// Zeroes <paramref name="secret"/> in place only when <paramref name="signer"/> is the
+    /// built-in <see cref="SparkSigner"/>, which guarantees every returned buffer is a fresh copy.
+    /// Custom <see cref="ISparkSigner"/> implementations retain ownership of arrays they return.
+    /// </summary>
+    internal static void ZeroIfOwned(this ISparkSigner signer, byte[] secret)
+    {
+        if (signer is SparkSigner)
+        {
+            CryptographicOperations.ZeroMemory(secret);
+        }
+    }
+}

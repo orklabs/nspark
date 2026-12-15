@@ -4,6 +4,7 @@ using NBitcoin;
 using NSpark.Exceptions;
 using NSpark.Models;
 using NSpark.Proto;
+using NSpark.Signer;
 
 namespace NSpark.Services;
 
@@ -92,9 +93,30 @@ public static class HtlcService
         var receiver = SparkAddress.Decode(receiverSparkAddress, wallet.Options.Network);
         var given = preimage is null ? null : Preimage(preimage, nameof(preimage));
         var transferId = new Guid(SparkInvoiceService.NewInvoiceId(DateTimeOffset.UtcNow), bigEndian: true);
-        var secret = given ?? await wallet.Signer.ComputeHtlcPreimageAsync(transferId, ct).ConfigureAwait(false);
-        var paymentHash = SHA256.HashData(secret);
-        CryptographicOperations.ZeroMemory(secret);
+        byte[] paymentHash;
+        if (given is not null)
+        {
+            try
+            {
+                paymentHash = SHA256.HashData(given);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(given);
+            }
+        }
+        else
+        {
+            var derived = await wallet.Signer.ComputeHtlcPreimageAsync(transferId, ct).ConfigureAwait(false);
+            try
+            {
+                paymentHash = SHA256.HashData(derived);
+            }
+            finally
+            {
+                wallet.Signer.ZeroIfOwned(derived);
+            }
+        }
 
         var leaves = await wallet.SelectLeavesWithSwapAsync(amountSats, ct).ConfigureAwait(false);
         var transferRequest = await wallet.HtlcTransferRequestAsync(

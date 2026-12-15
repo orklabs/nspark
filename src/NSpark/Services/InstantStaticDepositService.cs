@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using NSpark.Exceptions;
 using NSpark.GraphQL;
 using NSpark.Models;
+using NSpark.Signer;
 
 namespace NSpark.Services;
 
@@ -117,8 +118,15 @@ public static class InstantStaticDepositService
 
         var signature = await wallet.Signer.SignWithIdentityKeyAsync(digest, ct).ConfigureAwait(false);
         var staticSecretKey = await wallet.Signer.ExportStaticDepositPrivateKeyAsync(0, ct).ConfigureAwait(false);
-        var depositSecretKeyHex = Convert.ToHexString(staticSecretKey).ToLowerInvariant();
-        CryptographicOperations.ZeroMemory(staticSecretKey);
+        string depositSecretKeyHex;
+        try
+        {
+            depositSecretKeyHex = Convert.ToHexString(staticSecretKey).ToLowerInvariant();
+        }
+        finally
+        {
+            wallet.Signer.ZeroIfOwned(staticSecretKey);
+        }
 
         var response = await wallet.SspClient.ExecuteAttributedAsync<ClaimInstantStaticDepositResponse>(
             Mutations.ClaimInstantStaticDeposit,

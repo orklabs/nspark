@@ -7,6 +7,7 @@ using NSpark.Exceptions;
 using NSpark.GraphQL;
 using NSpark.Models;
 using NSpark.Proto;
+using NSpark.Signer;
 
 namespace NSpark.Services;
 
@@ -423,8 +424,15 @@ public static class DepositService
         // The Spark static-deposit protocol requires revealing the raw static-deposit private key
         // to the SSP — signers that refuse to export it (HSM/KMS) throw NotSupportedException.
         var staticSecretKey = await wallet.Signer.ExportStaticDepositPrivateKeyAsync(0, ct).ConfigureAwait(false);
-        var depositSecretKeyHex = Convert.ToHexString(staticSecretKey).ToLowerInvariant();
-        CryptographicOperations.ZeroMemory(staticSecretKey);
+        string depositSecretKeyHex;
+        try
+        {
+            depositSecretKeyHex = Convert.ToHexString(staticSecretKey).ToLowerInvariant();
+        }
+        finally
+        {
+            wallet.Signer.ZeroIfOwned(staticSecretKey);
+        }
 
         var claimResponse = await wallet.SspClient.ExecuteAttributedAsync<ClaimStaticDepositResponse>(
             Mutations.ClaimStaticDeposit,

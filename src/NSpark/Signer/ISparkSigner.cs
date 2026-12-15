@@ -19,7 +19,9 @@ namespace NSpark.Signer;
 /// <see cref="Task{TResult}"/> so a remote signer can perform real network I/O without
 /// blocking threads. Implementations MUST be safe for concurrent calls — NSpark issues
 /// signer operations in parallel during leaf-heavy flows (transfers, withdrawals,
-/// Lightning sends).
+/// Lightning sends). Custom implementations retain ownership of any <see cref="byte"/>
+/// arrays they return: NSpark never mutates or zeroes buffers returned by a custom signer
+/// (only fresh copies produced by the built-in <see cref="SparkSigner"/> are zeroed in place).
 /// </para>
 /// </remarks>
 public interface ISparkSigner
