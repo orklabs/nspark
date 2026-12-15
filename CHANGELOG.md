@@ -10,6 +10,8 @@ will be reflected here.
 
 ## [Unreleased]
 
+## [0.4.0-alpha.1] - 2026-12-15
+
 Catches NSpark up with the reference TypeScript SDK 0.17.0 (npm `@buildonspark/spark-sdk`,
 2026-12-03). It fixes correctness and money-safety gaps (items W1–W7 of
 [`docs/reference-sync-plan.md`](docs/reference-sync-plan.md)), and ports the reference SDK's
@@ -74,8 +76,8 @@ migrate.
   connector transaction's input `vout` is within the exit transaction's output bounds and does
   not spend the user's payout output.
 - **FROST adaptor signing v2 for leaf swaps.** All six `spark_frost` native libraries (macOS
-  arm64/x64, Linux x64/arm64, Windows x64/arm64) are built from `buildonspark/spark`
-  (`467d3893`) with `scripts/patches/spark-frost-adaptor-v2.patch`
+  arm64/x64, Linux x64/arm64, Windows x64/arm64) are built via `.github/workflows/native-build.yml`
+  from `buildonspark/spark` (`467d3893`) with `scripts/patches/spark-frost-adaptor-v2.patch`
   (`lightsparkdev/frost@0248c4be`) and remapped build paths, verified against `SHA256SUMS.txt`
   in CI and release workflows. `SwapService` now sets `AdaptorV2 = true` on the operators'
   `InitiateSwapPrimaryTransferRequest` and signs/aggregates swap leaves with `adaptorV2: true`.
@@ -1086,7 +1088,8 @@ the wallet plugs into the gRPC request.
 - See [docs/trust-model.md](docs/trust-model.md) for the documented threat
   model and the default Signing Operator / SSP trust assumptions.
 
-[Unreleased]: https://github.com/orklabs/nspark/compare/v0.3.0-alpha.2...HEAD
+[Unreleased]: https://github.com/orklabs/nspark/compare/v0.4.0-alpha.1...HEAD
+[0.4.0-alpha.1]: https://github.com/orklabs/nspark/releases/tag/v0.4.0-alpha.1
 [0.3.0-alpha.2]: https://github.com/orklabs/nspark/releases/tag/v0.3.0-alpha.2
 [0.3.0-alpha.1]: https://github.com/orklabs/nspark/releases/tag/v0.3.0-alpha.1
 [0.2.0-alpha.4]: https://github.com/orklabs/nspark/releases/tag/v0.2.0-alpha.4
