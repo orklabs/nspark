@@ -805,7 +805,7 @@ public static class TokenService
             .ThenBy(o => Convert.ToHexString(o.PreviousTransactionHash.Span), StringComparer.Ordinal)
             .ThenBy(o => o.PreviousTransactionVout);
 
-    private static IOrderedEnumerable<OutputWithPreviousTransactionData> OrderSpentOutputs(
+    internal static IOrderedEnumerable<OutputWithPreviousTransactionData> OrderSpentOutputs(
         IEnumerable<OutputWithPreviousTransactionData> spent) =>
         spent
             .OrderBy(o => o.PreviousTransactionVout)

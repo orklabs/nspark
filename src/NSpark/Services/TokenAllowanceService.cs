@@ -393,7 +393,7 @@ public static class TokenAllowanceService
             Hex(owner),
             TokenIdentifier.Encode(token, network),
             payments.Select(p => (Hex(p.Owner), p.Amount)).ToList(),
-            spent.OrderBy(o => o.PreviousTransactionVout)
+            TokenService.OrderSpentOutputs(spent)
                 .Select(o => new TokenOutputReference(Hex(o.PreviousTransactionHash.ToByteArray()), o.PreviousTransactionVout))
                 .ToList(),
             transaction,
