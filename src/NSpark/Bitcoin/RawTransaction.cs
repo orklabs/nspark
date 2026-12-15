@@ -109,6 +109,10 @@ internal sealed class RawTransaction
 
             witnessSerialization = true;
             inputCount = reader.ReadVarInt();
+            if (inputCount == 0)
+            {
+                throw Malformed($"{context}: segwit transaction has zero inputs");
+            }
         }
 
         if (inputCount > MaxItems)
@@ -353,17 +357,45 @@ internal sealed class RawTransaction
 
         public ulong ReadUInt64LE() => BinaryPrimitives.ReadUInt64LittleEndian(ReadSpan(8));
 
-        /// <summary>Bitcoin CompactSize integer.</summary>
+        /// <summary>Bitcoin CompactSize integer (strictly canonical encoding).</summary>
         public ulong ReadVarInt()
         {
             var first = ReadByte();
-            return first switch
+            switch (first)
             {
-                < 0xFD => first,
-                0xFD => ReadUInt16LE(),
-                0xFE => ReadUInt32LE(),
-                _ => ReadUInt64LE(),
-            };
+                case < 0xFD:
+                    return first;
+                case 0xFD:
+                {
+                    var v = ReadUInt16LE();
+                    if (v < 0xFD)
+                    {
+                        throw Malformed($"{_context}: non-canonical CompactSize 0xFD encoding for {v}");
+                    }
+
+                    return v;
+                }
+                case 0xFE:
+                {
+                    var v = ReadUInt32LE();
+                    if (v <= 0xFFFF)
+                    {
+                        throw Malformed($"{_context}: non-canonical CompactSize 0xFE encoding for {v}");
+                    }
+
+                    return v;
+                }
+                default:
+                {
+                    var v = ReadUInt64LE();
+                    if (v <= 0xFFFF_FFFFUL)
+                    {
+                        throw Malformed($"{_context}: non-canonical CompactSize 0xFF encoding for {v}");
+                    }
+
+                    return v;
+                }
+            }
         }
 
         /// <summary>
