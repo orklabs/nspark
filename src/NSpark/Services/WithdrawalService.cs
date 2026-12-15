@@ -411,9 +411,10 @@ public static class WithdrawalService
 
         // Step 6: cooperative_exit_v2 with the transfer package. The expiry mirrors the
         // reference SDK: seven days (plus slack) on mainnet, 35 minutes elsewhere.
+        var now = wallet.Clock.ServerNow;
         var expiry = options.Network == SparkNetwork.Mainnet
-            ? DateTimeOffset.UtcNow.AddDays(7).AddMinutes(5)
-            : DateTimeOffset.UtcNow.AddMinutes(35);
+            ? now.AddDays(7).AddMinutes(5)
+            : now.AddMinutes(35);
         var transferRequest = new StartTransferRequest
         {
             TransferId = transferId,

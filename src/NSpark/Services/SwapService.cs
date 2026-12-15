@@ -314,7 +314,7 @@ public static class SwapService
 
         var transferId = Guid.NewGuid().ToString("D");
         var expiryTime = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(
-            DateTimeOffset.UtcNow + TransferService.TransferExpiry);
+            wallet.Clock.ServerNow + TransferService.TransferExpiry);
 
         // Get signing commitments (count=3; only cpfp is used, direct/directFromCpfp are cleared for swaps)
         var commitmentsRequest = new GetSigningCommitmentsRequest { Count = 3 };

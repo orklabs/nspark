@@ -85,7 +85,7 @@ public static class HtlcService
             throw new ArgumentOutOfRangeException(nameof(amountSats), amountSats, "An HTLC holds a positive amount.");
         }
 
-        if (expiryTime <= DateTimeOffset.UtcNow)
+        if (expiryTime <= wallet.Clock.ServerNow)
         {
             throw new ArgumentOutOfRangeException(nameof(expiryTime), expiryTime, "The HTLC must expire in the future.");
         }

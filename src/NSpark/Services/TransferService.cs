@@ -582,7 +582,7 @@ public static class TransferService
                 OwnerIdentityPublicKey = ByteString.CopyFrom(wallet.IdentityPublicKey),
                 ReceiverIdentityPublicKey = ByteString.CopyFrom(receivers[0]),
                 ExpiryTime = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(
-                    DateTimeOffset.UtcNow + TransferExpiry),
+                    wallet.Clock.ServerNow + TransferExpiry),
                 TransferPackage = transferPackage,
                 SparkInvoice = sparkInvoice ?? string.Empty,
             };
@@ -609,7 +609,7 @@ public static class TransferService
             {
                 TransferId = transferId,
                 ExpiryTime = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(
-                    DateTimeOffset.UtcNow + MultiReceiverTransferExpiry),
+                    wallet.Clock.ServerNow + MultiReceiverTransferExpiry),
             };
             request.SenderPackages.Add(package);
             start = async token =>

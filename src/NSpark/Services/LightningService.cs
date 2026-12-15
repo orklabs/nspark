@@ -684,7 +684,7 @@ public static class LightningService
 
         // 16 days from now, as the reference SDK sets it.
         var transferRequest = await wallet.HtlcTransferRequestAsync(
-            selectedLeaves, sspPubKey, payment.Invoice.PaymentHash, transferId, DateTimeOffset.UtcNow + TransferService.TransferExpiry, PayOperation, ct)
+            selectedLeaves, sspPubKey, payment.Invoice.PaymentHash, transferId, wallet.Clock.ServerNow + TransferService.TransferExpiry, PayOperation, ct)
             .ConfigureAwait(false);
         var paymentHash = payment.Invoice.PaymentHash;
 
