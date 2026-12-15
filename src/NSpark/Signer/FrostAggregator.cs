@@ -35,6 +35,7 @@ public static class FrostAggregator
     /// <param name="selfPublicKey">User's leaf public key (33-byte compressed secp256k1).</param>
     /// <param name="verifyingKey">FROST group verifying key for the leaf.</param>
     /// <param name="adaptorPublicKey">Optional adaptor public key used in atomic-swap signing.</param>
+    /// <param name="adaptorV2">Whether to aggregate using FROST adaptor signing v2.</param>
     /// <returns>The final 64-byte aggregated FROST signature.</returns>
     public static byte[] Aggregate(
         byte[] message,
@@ -45,7 +46,8 @@ public static class FrostAggregator
         IReadOnlyDictionary<string, byte[]> statechainPublicKeys,
         byte[] selfPublicKey,
         byte[] verifyingKey,
-        byte[]? adaptorPublicKey = null)
+        byte[]? adaptorPublicKey = null,
+        bool adaptorV2 = false)
     {
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(statechainCommitments);
@@ -71,6 +73,7 @@ public static class FrostAggregator
             statechainPublicKeys: statechainPublicKeys.ToDictionary(kv => kv.Key, kv => kv.Value),
             selfPublicKey: selfPublicKey,
             verifyingKey: verifyingKey,
-            adaptorPublicKey: adaptorPublicKey);
+            adaptorPublicKey: adaptorPublicKey,
+            adaptorV2: adaptorV2);
     }
 }

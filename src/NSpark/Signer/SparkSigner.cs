@@ -154,13 +154,26 @@ public sealed class SparkSigner : ISparkSigner
     }
 
     /// <inheritdoc/>
+#pragma warning disable RS0026, RS0027 // Optional parameters on parallel overloads — alpha API.
     public Task<LeafFrostSignature> SignLeafFrostAsync(
         string leafId,
         byte[] message,
         byte[] verifyingKey,
         IReadOnlyDictionary<string, SigningCommitment> soCommitments,
         byte[]? adaptorPublicKey = null,
+        CancellationToken ct = default) =>
+        SignLeafFrostAsync(leafId, message, verifyingKey, soCommitments, adaptorPublicKey, adaptorV2: false, ct);
+
+    /// <inheritdoc/>
+    public Task<LeafFrostSignature> SignLeafFrostAsync(
+        string leafId,
+        byte[] message,
+        byte[] verifyingKey,
+        IReadOnlyDictionary<string, SigningCommitment> soCommitments,
+        byte[]? adaptorPublicKey,
+        bool adaptorV2,
         CancellationToken ct = default)
+#pragma warning restore RS0026, RS0027
     {
         var signingKey = _keys.DeriveLeafKey(leafId).PrivateKey.ToBytes();
         try
@@ -174,7 +187,8 @@ public sealed class SparkSigner : ISparkSigner
                 nonce: nonce.@nonce,
                 selfCommitment: nonce.@commitment,
                 statechainCommitments: ToFrostCommitments(soCommitments),
-                adaptorPublicKey: adaptorPublicKey);
+                adaptorPublicKey: adaptorPublicKey,
+                adaptorV2: adaptorV2);
 
             return Task.FromResult(new LeafFrostSignature(
                 PublicKey: publicKey,

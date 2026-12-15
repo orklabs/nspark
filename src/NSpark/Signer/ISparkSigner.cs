@@ -91,6 +91,7 @@ public interface ISparkSigner
     /// <param name="soCommitments">SO public commitments keyed by operator identifier.</param>
     /// <param name="adaptorPublicKey">Optional adaptor public key for swap-style signing.</param>
     /// <param name="ct">Cancellation token.</param>
+#pragma warning disable RS0026, RS0027 // Optional parameters on parallel overloads — alpha API.
     public Task<LeafFrostSignature> SignLeafFrostAsync(
         string leafId,
         byte[] message,
@@ -98,6 +99,25 @@ public interface ISparkSigner
         IReadOnlyDictionary<string, SigningCommitment> soCommitments,
         byte[]? adaptorPublicKey = null,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Run a complete FROST signing round for a leaf, optionally using FROST adaptor signing v2
+    /// (<paramref name="adaptorV2"/>) which binds <paramref name="adaptorPublicKey"/> into the
+    /// FROST binding factor and signature share as <c>@buildonspark/spark-sdk</c> 0.17.0 does for
+    /// leaf swaps.
+    /// </summary>
+    public Task<LeafFrostSignature> SignLeafFrostAsync(
+        string leafId,
+        byte[] message,
+        byte[] verifyingKey,
+        IReadOnlyDictionary<string, SigningCommitment> soCommitments,
+        byte[]? adaptorPublicKey,
+        bool adaptorV2,
+        CancellationToken ct = default) =>
+        adaptorV2
+            ? throw new NotSupportedException("This signer does not support FROST adaptor signing v2.")
+            : SignLeafFrostAsync(leafId, message, verifyingKey, soCommitments, adaptorPublicKey, ct);
+#pragma warning restore RS0026, RS0027
 
     /// <summary>
     /// Two-phase FROST signing — phase 1. Generates the user's nonce commitment and

@@ -55,11 +55,12 @@ internal static class FrostSigningHelper
             byte[] sighash,
             IReadOnlyDictionary<string, ProtoSigningCommitment> soCommitments,
             byte[] adaptorPublicKey,
-            CancellationToken ct)
+            bool adaptorV2 = true,
+            CancellationToken ct = default)
     {
         var commitments = ConvertSoCommitments(soCommitments);
         var result = await signer.SignLeafFrostAsync(
-            leafId, sighash, verifyingKey, commitments, adaptorPublicKey, ct)
+            leafId, sighash, verifyingKey, commitments, adaptorPublicKey, adaptorV2, ct)
             .ConfigureAwait(false);
         var job = BuildJob(leafId, rawTx, soCommitments, result);
         return (job, result.Commitment, sighash);
@@ -78,7 +79,8 @@ internal static class FrostSigningHelper
         byte[] selfPublicKey,
         byte[] verifyingKey,
         SigningResult signingResult,
-        byte[]? adaptorPublicKey = null)
+        byte[]? adaptorPublicKey = null,
+        bool adaptorV2 = false)
     {
         var soCommitments = new Dictionary<string, SignerSigningCommitment>(signingResult.SigningNonceCommitments.Count);
         foreach (var (soId, c) in signingResult.SigningNonceCommitments)
@@ -107,7 +109,8 @@ internal static class FrostSigningHelper
             statechainPublicKeys: soPublicKeys,
             selfPublicKey: selfPublicKey,
             verifyingKey: verifyingKey,
-            adaptorPublicKey: adaptorPublicKey);
+            adaptorPublicKey: adaptorPublicKey,
+            adaptorV2: adaptorV2);
     }
 
     /// <summary>

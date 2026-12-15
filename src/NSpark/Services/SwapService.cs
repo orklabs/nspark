@@ -359,7 +359,7 @@ public static class SwapService
             var (job, selfCommitment, sighash) = await FrostSigningHelper.BuildSigningJobWithAdaptorAsync(
                 wallet.Signer, leaf.Id, verifyingKey,
                 refundTrio.CpfpRefund.Tx, refundTrio.CpfpRefund.Sighash,
-                cpfpCommitments, adaptorPubKey, ct)
+                cpfpCommitments, adaptorPubKey, adaptorV2: true, ct)
                 .ConfigureAwait(false);
             cpfpRefundJobs.Add(job);
             leafSigningInfos.Add((leaf.Id, selfCommitment, sighash));
@@ -398,6 +398,7 @@ public static class SwapService
             AdaptorPublicKeys = new AdaptorPublicKeyPackage
             {
                 AdaptorPublicKey = ByteString.CopyFrom(adaptorPubKey),
+                AdaptorV2 = true,
             },
         };
 
@@ -427,7 +428,8 @@ public static class SwapService
                 selfPublicKey: job.SigningPublicKey.ToByteArray(),
                 verifyingKey: signingResult.VerifyingKey.ToByteArray(),
                 signingResult: signingResult.RefundTxSigningResult,
-                adaptorPublicKey: adaptorPubKey);
+                adaptorPublicKey: adaptorPubKey,
+                adaptorV2: true);
         }
 
         // Build user leaves for SSP request_swap mutation
