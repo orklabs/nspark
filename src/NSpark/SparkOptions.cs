@@ -207,6 +207,11 @@ public sealed class SparkOptions
             throw new Exceptions.SparkConfigurationException(operation, $"Invalid {label} URL: '{rawUrl}'.");
         }
 
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new Exceptions.SparkConfigurationException(operation, $"{label} URL must not contain credentials.");
+        }
+
         var secure = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
         var plaintext = string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase);
         if (!secure && !(plaintext && allowPlaintext))
