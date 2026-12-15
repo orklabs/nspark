@@ -67,23 +67,27 @@ public static class RecoveryService
         var attempts = 0;
         while (missing.Count > 0 && attempts < MaxRepairAttempts)
         {
+            ct.ThrowIfCancellationRequested();
             attempts++;
 
-            var repairRequest = new QueryNodesRequest
-            {
-                NodeIds = new TreeNodeIds(),
-                IncludeParents = true,
-            };
-            repairRequest.NodeIds.NodeIds.AddRange(missing.OrderBy(id => id, StringComparer.Ordinal));
-
-            var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
-            var repairResponse = await client.query_nodesAsync(
-                repairRequest, headers, cancellationToken: ct).ConfigureAwait(false);
-
             var countBefore = all.Count;
-            foreach (var kv in repairResponse.Nodes)
+            foreach (var batch in missing.OrderBy(id => id, StringComparer.Ordinal).Chunk(BalanceService.NodePageSize))
             {
-                all[kv.Key] = kv.Value;
+                var repairRequest = new QueryNodesRequest
+                {
+                    NodeIds = new TreeNodeIds(),
+                    IncludeParents = true,
+                };
+                repairRequest.NodeIds.NodeIds.AddRange(batch);
+
+                var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
+                var repairResponse = await client.query_nodesAsync(
+                    repairRequest, headers, cancellationToken: ct).ConfigureAwait(false);
+
+                foreach (var kv in repairResponse.Nodes)
+                {
+                    all[kv.Key] = kv.Value;
+                }
             }
 
             if (all.Count == countBefore)

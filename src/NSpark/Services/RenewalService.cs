@@ -150,10 +150,10 @@ public static class RenewalService
             .ToList();
 
         var parents = new Dictionary<string, TreeNode>(StringComparer.Ordinal);
-        if (parentIds.Count > 0)
+        foreach (var batch in parentIds.Chunk(BalanceService.NodePageSize))
         {
             var request = new QueryNodesRequest { NodeIds = new TreeNodeIds() };
-            request.NodeIds.NodeIds.AddRange(parentIds);
+            request.NodeIds.NodeIds.AddRange(batch);
             var headers = await wallet.GetCoordinatorAuthMetadataAsync(ct).ConfigureAwait(false);
             var response = await client.query_nodesAsync(request, headers, cancellationToken: ct).ConfigureAwait(false);
             foreach (var (id, node) in response.Nodes)
