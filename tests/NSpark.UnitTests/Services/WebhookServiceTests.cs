@@ -56,7 +56,25 @@ public class WebhookServiceTests
         await register.Should().ThrowAsync<SparkSspException>().WithMessage("*did not confirm*");
     }
 
+    [Test]
+    [CancelAfter(30_000)]
+    public async Task Registering_scrubs_webhook_secret_if_SSP_error_echoes_it(CancellationToken ct)
+    {
+        var ssp = new FakeSspHandler(_ => throw new SparkSspException("ssp.err", $"invalid secret {Secret} rejected"));
+
+        var register = () => FakeOperator.RunAsync(
+            FakeOperatorState.Accepting(),
+            wallet => wallet.RegisterWebhookAsync(
+                new Uri("https://example.com/hook"), Secret, [SparkWebhookEventType.CoopExitFinished], ct),
+            ssp);
+
+        var ex = (await register.Should().ThrowAsync<SparkSspException>()).Which;
+        ex.Message.Should().Contain("<redacted>").And.NotContain(Secret);
+        ex.ToString().Should().NotContain(Secret);
+    }
+
     [TestCase("http://example.com/hook", Secret, TestName = "A plain-HTTP URL is refused")]
+    [TestCase("https://user:pass@example.com/hook", Secret, TestName = "A URL with embedded credentials is refused")]
     [TestCase("https://example.com/hook", "0123456789abcde", TestName = "A 15-character secret is refused")]
     [TestCase("https://example.com/hook", "0123456789abcdef\n", TestName = "A secret with a control character is refused")]
     [TestCase("https://example.com/hook", "0123456789abcdefé", TestName = "A non-ASCII secret is refused")]

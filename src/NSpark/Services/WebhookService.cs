@@ -45,6 +45,11 @@ public static class WebhookService
             throw new ArgumentException("The webhook URL must be an absolute HTTPS URL.", nameof(url));
         }
 
+        if (!string.IsNullOrEmpty(url.UserInfo))
+        {
+            throw new ArgumentException("The webhook URL must not contain credentials.", nameof(url));
+        }
+
         if (secret.Length < MinimumSecretLength || secret.Any(c => c is < ' ' or > '~'))
         {
             throw new ArgumentException(
@@ -57,18 +62,28 @@ public static class WebhookService
         }
 
         // One-shot: retrying after an ambiguous drop could register a duplicate webhook and evict an older one.
-        var response = await wallet.SspClient.ExecuteOnceAsync<RegisterWalletWebhookResponse>(
-            Mutations.RegisterWalletWebhook,
-            new
-            {
-                input = new
+        RegisterWalletWebhookResponse response;
+        try
+        {
+            response = await wallet.SspClient.ExecuteOnceAsync<RegisterWalletWebhookResponse>(
+                Mutations.RegisterWalletWebhook,
+                new
                 {
-                    secret,
-                    url = url.AbsoluteUri,
-                    event_types = eventTypes.Select(type => type.Name).Distinct(StringComparer.Ordinal).ToArray(),
+                    input = new
+                    {
+                        secret,
+                        url = url.AbsoluteUri,
+                        event_types = eventTypes.Select(type => type.Name).Distinct(StringComparer.Ordinal).ToArray(),
+                    },
                 },
-            },
-            ct).ConfigureAwait(false);
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && ex.Message.Contains(secret, StringComparison.Ordinal))
+        {
+            throw new SparkSspException(
+                "ssp.register_wallet_webhook",
+                ex.Message.Replace(secret, "<redacted>", StringComparison.Ordinal));
+        }
 
         var id = response.RegisterWalletWebhook?.WebhookId;
         return string.IsNullOrEmpty(id)
