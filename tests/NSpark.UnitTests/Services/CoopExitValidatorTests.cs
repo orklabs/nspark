@@ -81,6 +81,24 @@ public sealed class CoopExitValidatorTests
     }
 
     [Test]
+    public void Rejects_connector_input_spending_payout_output_or_out_of_bounds_vout()
+    {
+        var f = Build();
+
+        // Connector input pointing at the user's payout output (vout 0) must be refused.
+        f.Connector.Inputs[0].PrevOut = new OutPoint(f.Exit.GetHash(), 0);
+        var spendsPayout = () => CoopExitValidator.Validate(
+            f.ExitHex, f.ConnectorHex, f.ExitTxidHex, Payout, minimumPayoutSats: 9_000, leafCount: 2, SparkNetwork.Mainnet);
+        spendsPayout.Should().Throw<SparkUntrustedResponseException>();
+
+        // Connector input with out-of-bounds vout (>= exit.Outputs.Count) must be refused.
+        f.Connector.Inputs[0].PrevOut = new OutPoint(f.Exit.GetHash(), 5);
+        var outOfBounds = () => CoopExitValidator.Validate(
+            f.ExitHex, f.ConnectorHex, f.ExitTxidHex, Payout, minimumPayoutSats: 9_000, leafCount: 2, SparkNetwork.Mainnet);
+        outOfBounds.Should().Throw<SparkUntrustedResponseException>();
+    }
+
+    [Test]
     public void Rejects_a_txid_that_does_not_match_the_exit_transaction()
     {
         var f = Build();

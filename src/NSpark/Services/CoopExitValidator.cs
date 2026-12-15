@@ -256,6 +256,19 @@ internal static class CoopExitValidator
             throw new SparkUntrustedResponseException(
                 Operation, "The SSP coop exit response is inconsistent: the connector transaction does not spend the coop exit transaction.");
         }
+        var connectorParentVout = connectorTx.Inputs[0].PrevOut.N;
+        if (connectorParentVout >= (uint)exitTx.Outputs.Count)
+        {
+            throw new SparkUntrustedResponseException(
+                Operation,
+                $"The SSP coop exit response is malformed: connector input vout {connectorParentVout} is out of bounds for coop exit transaction ({exitTx.Outputs.Count} outputs).");
+        }
+        if (connectorParentVout == (uint)payoutVout)
+        {
+            throw new SparkUntrustedResponseException(
+                Operation,
+                $"The SSP coop exit response is inconsistent: connector transaction spends the user's payout output (vout {payoutVout}).");
+        }
         if (connectorTx.Outputs.Count != leafCount + 1)
         {
             throw new SparkUntrustedResponseException(
