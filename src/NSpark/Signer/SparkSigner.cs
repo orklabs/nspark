@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Google.Protobuf;
 using NBitcoin;
+using NSpark.Exceptions;
 using NSpark.Proto;
 using uniffi.spark_frost;
 using FrostSigningCommitment = uniffi.spark_frost.SigningCommitment;
@@ -227,14 +228,22 @@ public sealed class SparkSigner : ISparkSigner
             var publicKey = SparkFrostMethods.GetPublicKeyBytes(signingKey, compressed: true);
             var keyPackage = new KeyPackage(secretKey: signingKey, publicKey: publicKey, verifyingKey: verifyingKey);
             var (nonce, commitment) = DecodeNonceHandle(nonceHandle);
-            var signature = SparkFrostMethods.SignFrost(
-                msg: message,
-                keyPackage: keyPackage,
-                nonce: nonce,
-                selfCommitment: commitment,
-                statechainCommitments: ToFrostCommitments(soCommitments),
-                adaptorPublicKey: adaptorPublicKey);
-            return Task.FromResult(signature);
+            try
+            {
+                var signature = SparkFrostMethods.SignFrost(
+                    msg: message,
+                    keyPackage: keyPackage,
+                    nonce: nonce,
+                    selfCommitment: commitment,
+                    statechainCommitments: ToFrostCommitments(soCommitments),
+                    adaptorPublicKey: adaptorPublicKey);
+                return Task.FromResult(signature);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(nonce.@hiding);
+                CryptographicOperations.ZeroMemory(nonce.@binding);
+            }
         }
         finally
         {
@@ -281,7 +290,14 @@ public sealed class SparkSigner : ISparkSigner
         foreach (var so in soTargets)
         {
             var packageBytes = perSoPackages[so.SoId].ToByteArray();
-            encryptedBySo[so.SoId] = SparkFrostMethods.EncryptEcies(packageBytes, so.IdentityPublicKey);
+            try
+            {
+                encryptedBySo[so.SoId] = SparkFrostMethods.EncryptEcies(packageBytes, so.IdentityPublicKey);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(packageBytes);
+            }
         }
 
         return Task.FromResult(new EncryptedSendTweakBatch(encryptedBySo));
@@ -304,50 +320,60 @@ public sealed class SparkSigner : ISparkSigner
             {
                 var shares = SparkFrostMethods.SplitSecretWithProofsUniffi(
                     tweak, threshold, (uint)soTargets.Count);
-                var secretCipher = SparkFrostMethods.EncryptEcies(newKey, leaf.ReceiverPublicKey);
-
-                // Tweak signature: ECDSA compact over SHA256(leafId || transferId || secretCipher).
-                // The wallet used to compute this; now it lives inside the signer's trust boundary.
-                var sigPayload = new List<byte>();
-                sigPayload.AddRange(Encoding.UTF8.GetBytes(leaf.LeafId + transferId));
-                sigPayload.AddRange(secretCipher);
-                var hashUint = new uint256(SHA256.HashData(sigPayload.ToArray()));
-                var tweakSig = _keys.IdentityKey.PrivateKey.Sign(hashUint).ToCompact();
-
-                // pubkey of each share (one per SO) for the pubkey_shares_tweak map.
-                var pubkeySharesTweak = new Dictionary<string, ByteString>(soTargets.Count);
-                foreach (var so in soTargets)
+                try
                 {
-                    var matchedShare = shares.First(s => s.@index == so.ShareIndex);
-                    pubkeySharesTweak[so.SoId] = ByteString.CopyFrom(
-                        SparkFrostMethods.GetPublicKeyBytes(matchedShare.@share, compressed: true));
-                }
+                    var secretCipher = SparkFrostMethods.EncryptEcies(newKey, leaf.ReceiverPublicKey);
 
-                // Plug each SO's share into its package.
-                foreach (var so in soTargets)
-                {
-                    var share = shares.First(s => s.@index == so.ShareIndex);
-                    var leafTweak = new SendLeafKeyTweak
+                    // Tweak signature: ECDSA compact over SHA256(leafId || transferId || secretCipher).
+                    // The wallet used to compute this; now it lives inside the signer's trust boundary.
+                    var sigPayload = new List<byte>();
+                    sigPayload.AddRange(Encoding.UTF8.GetBytes(leaf.LeafId + transferId));
+                    sigPayload.AddRange(secretCipher);
+                    var hashUint = new uint256(SHA256.HashData(sigPayload.ToArray()));
+                    var tweakSig = _keys.IdentityKey.PrivateKey.Sign(hashUint).ToCompact();
+
+                    // pubkey of each share (one per SO) for the pubkey_shares_tweak map.
+                    var pubkeySharesTweak = new Dictionary<string, ByteString>(soTargets.Count);
+                    foreach (var so in soTargets)
                     {
-                        LeafId = leaf.LeafId,
-                        SecretShareTweak = new ProtoSecretShare
+                        var matchedShare = shares.First(s => s.@index == so.ShareIndex);
+                        pubkeySharesTweak[so.SoId] = ByteString.CopyFrom(
+                            SparkFrostMethods.GetPublicKeyBytes(matchedShare.@share, compressed: true));
+                    }
+
+                    // Plug each SO's share into its package.
+                    foreach (var so in soTargets)
+                    {
+                        var share = shares.First(s => s.@index == so.ShareIndex);
+                        var leafTweak = new SendLeafKeyTweak
                         {
-                            SecretShare_ = ByteString.CopyFrom(share.@share),
-                        },
-                        SecretCipher = ByteString.CopyFrom(secretCipher),
-                        Signature = ByteString.CopyFrom(tweakSig),
-                    };
-                    foreach (var proof in share.@proofs)
-                    {
-                        leafTweak.SecretShareTweak.Proofs.Add(ByteString.CopyFrom(proof));
-                    }
+                            LeafId = leaf.LeafId,
+                            SecretShareTweak = new ProtoSecretShare
+                            {
+                                SecretShare_ = ByteString.CopyFrom(share.@share),
+                            },
+                            SecretCipher = ByteString.CopyFrom(secretCipher),
+                            Signature = ByteString.CopyFrom(tweakSig),
+                        };
+                        foreach (var proof in share.@proofs)
+                        {
+                            leafTweak.SecretShareTweak.Proofs.Add(ByteString.CopyFrom(proof));
+                        }
 
-                    foreach (var (k, v) in pubkeySharesTweak)
-                    {
-                        leafTweak.PubkeySharesTweak.Add(k, v);
-                    }
+                        foreach (var (k, v) in pubkeySharesTweak)
+                        {
+                            leafTweak.PubkeySharesTweak.Add(k, v);
+                        }
 
-                    perSoPackages[so.SoId].LeavesToSend.Add(leafTweak);
+                        perSoPackages[so.SoId].LeavesToSend.Add(leafTweak);
+                    }
+                }
+                finally
+                {
+                    foreach (var share in shares)
+                    {
+                        CryptographicOperations.ZeroMemory(share.@share);
+                    }
                 }
             }
             finally
@@ -397,7 +423,14 @@ public sealed class SparkSigner : ISparkSigner
         foreach (var so in soTargets)
         {
             var packageBytes = perSoPackages[so.SoId].ToByteArray();
-            encryptedBySo[so.SoId] = SparkFrostMethods.EncryptEcies(packageBytes, so.IdentityPublicKey);
+            try
+            {
+                encryptedBySo[so.SoId] = SparkFrostMethods.EncryptEcies(packageBytes, so.IdentityPublicKey);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(packageBytes);
+            }
         }
 
         return Task.FromResult(new EncryptedClaimTweakBatch(newPubKeyByLeaf, encryptedBySo));
@@ -414,7 +447,22 @@ public sealed class SparkSigner : ISparkSigner
         byte[]? newKey = null;
         try
         {
-            oldKey = SparkFrostMethods.DecryptEcies(leaf.SenderSecretCipher, identityPriv);
+            try
+            {
+                oldKey = SparkFrostMethods.DecryptEcies(leaf.SenderSecretCipher, identityPriv);
+            }
+            catch (System.Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new SparkUntrustedResponseException(
+                    "claim.decrypt", $"Failed to decrypt sender secret cipher for leaf {leaf.LeafId}.", ex);
+            }
+
+            if (!IsValidPrivateScalar(oldKey))
+            {
+                throw new SparkUntrustedResponseException(
+                    "claim.decrypt", $"Decrypted sender secret key for leaf {leaf.LeafId} is not a valid secp256k1 scalar.");
+            }
+
             newKey = _keys.DeriveLeafKey(leaf.LeafId).PrivateKey.ToBytes();
             var newPubKey = SparkFrostMethods.GetPublicKeyBytes(newKey, compressed: true);
             var tweak = SubtractScalarsModN(oldKey, newKey);
@@ -422,40 +470,49 @@ public sealed class SparkSigner : ISparkSigner
             {
                 var shares = SparkFrostMethods.SplitSecretWithProofsUniffi(
                     tweak, threshold, (uint)soTargets.Count);
-
-                var pubkeySharesTweak = new Dictionary<string, ByteString>(soTargets.Count);
-                foreach (var so in soTargets)
+                try
                 {
-                    var matchedShare = shares.First(s => s.@index == so.ShareIndex);
-                    pubkeySharesTweak[so.SoId] = ByteString.CopyFrom(
-                        SparkFrostMethods.GetPublicKeyBytes(matchedShare.@share, compressed: true));
-                }
-
-                foreach (var so in soTargets)
-                {
-                    var share = shares.First(s => s.@index == so.ShareIndex);
-                    var leafTweak = new ClaimLeafKeyTweak
+                    var pubkeySharesTweak = new Dictionary<string, ByteString>(soTargets.Count);
+                    foreach (var so in soTargets)
                     {
-                        LeafId = leaf.LeafId,
-                        SecretShareTweak = new ProtoSecretShare
+                        var matchedShare = shares.First(s => s.@index == so.ShareIndex);
+                        pubkeySharesTweak[so.SoId] = ByteString.CopyFrom(
+                            SparkFrostMethods.GetPublicKeyBytes(matchedShare.@share, compressed: true));
+                    }
+
+                    foreach (var so in soTargets)
+                    {
+                        var share = shares.First(s => s.@index == so.ShareIndex);
+                        var leafTweak = new ClaimLeafKeyTweak
                         {
-                            SecretShare_ = ByteString.CopyFrom(share.@share),
-                        },
-                    };
-                    foreach (var proof in share.@proofs)
-                    {
-                        leafTweak.SecretShareTweak.Proofs.Add(ByteString.CopyFrom(proof));
+                            LeafId = leaf.LeafId,
+                            SecretShareTweak = new ProtoSecretShare
+                            {
+                                SecretShare_ = ByteString.CopyFrom(share.@share),
+                            },
+                        };
+                        foreach (var proof in share.@proofs)
+                        {
+                            leafTweak.SecretShareTweak.Proofs.Add(ByteString.CopyFrom(proof));
+                        }
+
+                        foreach (var (k, v) in pubkeySharesTweak)
+                        {
+                            leafTweak.PubkeySharesTweak.Add(k, v);
+                        }
+
+                        perSoPackages[so.SoId].LeavesToReceive.Add(leafTweak);
                     }
 
-                    foreach (var (k, v) in pubkeySharesTweak)
-                    {
-                        leafTweak.PubkeySharesTweak.Add(k, v);
-                    }
-
-                    perSoPackages[so.SoId].LeavesToReceive.Add(leafTweak);
+                    return newPubKey;
                 }
-
-                return newPubKey;
+                finally
+                {
+                    foreach (var share in shares)
+                    {
+                        CryptographicOperations.ZeroMemory(share.@share);
+                    }
+                }
             }
             finally
             {
@@ -525,14 +582,22 @@ public sealed class SparkSigner : ISparkSigner
             var publicKey = SparkFrostMethods.GetPublicKeyBytes(signingKey, compressed: true);
             var keyPackage = new KeyPackage(secretKey: signingKey, publicKey: publicKey, verifyingKey: verifyingKey);
             var (nonce, commitment) = DecodeNonceHandle(nonceHandle);
-            var signature = SparkFrostMethods.SignFrost(
-                msg: message,
-                keyPackage: keyPackage,
-                nonce: nonce,
-                selfCommitment: commitment,
-                statechainCommitments: ToFrostCommitments(soCommitments),
-                adaptorPublicKey: null);
-            return Task.FromResult(signature);
+            try
+            {
+                var signature = SparkFrostMethods.SignFrost(
+                    msg: message,
+                    keyPackage: keyPackage,
+                    nonce: nonce,
+                    selfCommitment: commitment,
+                    statechainCommitments: ToFrostCommitments(soCommitments),
+                    adaptorPublicKey: null);
+                return Task.FromResult(signature);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(nonce.@hiding);
+                CryptographicOperations.ZeroMemory(nonce.@binding);
+            }
         }
         finally
         {
@@ -560,25 +625,41 @@ public sealed class SparkSigner : ISparkSigner
             var paymentHash = SHA256.HashData(preimage);
             var shares = SparkFrostMethods.SplitSecretWithProofsUniffi(
                 preimage, threshold, (uint)soTargets.Count);
-
-            var encryptedBySo = new Dictionary<string, byte[]>(soTargets.Count);
-            foreach (var so in soTargets)
+            try
             {
-                var share = shares.First(s => s.@index == so.ShareIndex);
-                var proto = new ProtoSecretShare
+                var encryptedBySo = new Dictionary<string, byte[]>(soTargets.Count);
+                foreach (var so in soTargets)
                 {
-                    SecretShare_ = ByteString.CopyFrom(share.@share),
-                };
-                foreach (var proof in share.@proofs)
-                {
-                    proto.Proofs.Add(ByteString.CopyFrom(proof));
+                    var share = shares.First(s => s.@index == so.ShareIndex);
+                    var proto = new ProtoSecretShare
+                    {
+                        SecretShare_ = ByteString.CopyFrom(share.@share),
+                    };
+                    foreach (var proof in share.@proofs)
+                    {
+                        proto.Proofs.Add(ByteString.CopyFrom(proof));
+                    }
+
+                    var protoBytes = proto.ToByteArray();
+                    try
+                    {
+                        encryptedBySo[so.SoId] = SparkFrostMethods.EncryptEcies(protoBytes, so.IdentityPublicKey);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(protoBytes);
+                    }
                 }
 
-                var protoBytes = proto.ToByteArray();
-                encryptedBySo[so.SoId] = SparkFrostMethods.EncryptEcies(protoBytes, so.IdentityPublicKey);
+                return Task.FromResult(new EncryptedPreimageShareBundle(paymentHash, encryptedBySo));
             }
-
-            return Task.FromResult(new EncryptedPreimageShareBundle(paymentHash, encryptedBySo));
+            finally
+            {
+                foreach (var share in shares)
+                {
+                    CryptographicOperations.ZeroMemory(share.@share);
+                }
+            }
         }
         finally
         {
@@ -659,12 +740,33 @@ public sealed class SparkSigner : ISparkSigner
             new FrostSigningCommitment(hiding: commitHiding, binding: commitBinding));
     }
 
+    /// <summary>Whether <paramref name="scalar"/> is a 32-byte big-endian scalar in <c>[1, n - 1]</c>.</summary>
+    internal static bool IsValidPrivateScalar(ReadOnlySpan<byte> scalar)
+    {
+        if (scalar.Length != 32)
+        {
+            return false;
+        }
+
+        var value = new BigInteger(scalar, isUnsigned: true, isBigEndian: true);
+        return value > BigInteger.Zero && value < Secp256k1Order;
+    }
+
     /// <summary>
     /// Compute <c>(a - b) mod n</c> over the secp256k1 order, returning a 32-byte
-    /// big-endian scalar. Used for FROST leaf key-tweak construction.
+    /// big-endian scalar. Both inputs must be 32-byte scalars in <c>[1, n - 1]</c>;
+    /// equal scalars return 32 zero bytes cleanly.
     /// </summary>
-    private static byte[] SubtractScalarsModN(byte[] a, byte[] b)
+    internal static byte[] SubtractScalarsModN(byte[] a, byte[] b)
     {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        if (!IsValidPrivateScalar(a) || !IsValidPrivateScalar(b))
+        {
+            throw new SparkSignerException(
+                "signer.tweak", "Private key scalars for tweak subtraction must be 32-byte values in [1, n - 1].");
+        }
+
         var aInt = new BigInteger(a, isUnsigned: true, isBigEndian: true);
         var bInt = new BigInteger(b, isUnsigned: true, isBigEndian: true);
         var result = ((aInt - bInt) % Secp256k1Order + Secp256k1Order) % Secp256k1Order;

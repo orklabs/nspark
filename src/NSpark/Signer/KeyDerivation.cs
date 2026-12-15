@@ -106,11 +106,18 @@ public sealed class KeyDerivation
             64);
 
     /// <summary>
-    /// Derive all Spark keys from a raw seed.
+    /// Derive all Spark keys from a raw seed (16 to 64 bytes per BIP-32).
     /// </summary>
-    /// <exception cref="Exceptions.SparkConfigurationException">The account index is out of range.</exception>
+    /// <exception cref="Exceptions.SparkConfigurationException">The seed length or account index is out of range.</exception>
     public static KeyDerivation FromSeed(byte[] seed, int account = 0)
     {
+        ArgumentNullException.ThrowIfNull(seed);
+        if (seed.Length is < 16 or > 64)
+        {
+            throw new Exceptions.SparkConfigurationException(
+                "mnemonic.seed", $"The BIP-32 seed must be between 16 and 64 bytes, got {seed.Length}.");
+        }
+
         ValidateAccount(account);
         var master = ExtKey.CreateFromSeed(seed);
 
@@ -151,10 +158,16 @@ public sealed class KeyDerivation
     }
 
     /// <summary>
-    /// Derive a static deposit key for a given index (hardened child).
+    /// Derive a static deposit key for a given index (hardened child, 0 to 2^31 − 1).
     /// </summary>
     public ExtKey DeriveStaticDepositChildKey(int index)
     {
+        if (index < 0)
+        {
+            throw new Exceptions.SparkConfigurationException(
+                "deposit.static.index", $"The static deposit key index must be between 0 and 2^31-1, got {index}.");
+        }
+
         return StaticDepositKey.Derive(index, hardened: true);
     }
 

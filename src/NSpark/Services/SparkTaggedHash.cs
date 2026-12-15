@@ -103,9 +103,14 @@ internal sealed class SparkTaggedHash
     /// <summary>Finalize and return the 32-byte hash.</summary>
     public byte[] Hash()
     {
-        var result = _hash.GetHashAndReset();
-        _hash.Dispose();
-        return result;
+        try
+        {
+            return _hash.GetHashAndReset();
+        }
+        finally
+        {
+            _hash.Dispose();
+        }
     }
 
     private sealed class ByteArrayComparer : IComparer<byte[]>
