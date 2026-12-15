@@ -128,12 +128,17 @@ public static class ClaimService
 
         try
         {
-            var ids = leafIds.ToHashSet(StringComparer.Ordinal);
-            var leaves = (await wallet.GetLeavesAsync(ct).ConfigureAwait(false)).Where(l => ids.Contains(l.Id)).ToList();
-            if (RenewalService.RenewalCandidates(leaves).Renewable.Count > 0)
+            await wallet.RunWithSpendLockAsync(async () =>
             {
-                _ = await wallet.RenewLeavesAsync(leaves, ct).ConfigureAwait(false);
-            }
+                var ids = leafIds.ToHashSet(StringComparer.Ordinal);
+                var leaves = (await wallet.GetLeavesAsync(ct).ConfigureAwait(false)).Where(l => ids.Contains(l.Id)).ToList();
+                if (RenewalService.RenewalCandidates(leaves).Renewable.Count > 0)
+                {
+                    _ = await wallet.RenewLeavesAsync(leaves, ct).ConfigureAwait(false);
+                }
+
+                return 0;
+            }, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
